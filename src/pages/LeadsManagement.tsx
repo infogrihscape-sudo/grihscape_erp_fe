@@ -196,8 +196,8 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
     const isNameValid = fullName.trim().length >= 2;
     const isPhoneValid = normalizeAndValidatePhone(phoneNumber).isValid;
     const isServicesValid = selectedServices.length > 0;
-    return isNameValid && isPhoneValid && isServicesValid;
-  }, [fullName, phoneNumber, selectedServices]);
+    return isNameValid && isPhoneValid && isServicesValid && !manualFormDuplicateWarning;
+  }, [fullName, phoneNumber, selectedServices, manualFormDuplicateWarning]);
 
   const phoneHint = useMemo(() => {
     if (!phoneNumber) return '';
@@ -344,11 +344,16 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
   };
 
   const handleServiceToggle = (serviceKey: string) => {
-    setSelectedServices((prev) =>
-      prev.includes(serviceKey)
-        ? prev.filter((s) => s !== serviceKey)
-        : [...prev, serviceKey]
-    );
+    setSelectedServices((prev) => {
+      if (serviceKey === 'END_TO_END') {
+        return prev.includes('END_TO_END') ? [] : ['END_TO_END'];
+      } else {
+        const withoutEndToEnd = prev.filter((s) => s !== 'END_TO_END');
+        return withoutEndToEnd.includes(serviceKey)
+          ? withoutEndToEnd.filter((s) => s !== serviceKey)
+          : [...withoutEndToEnd, serviceKey];
+      }
+    });
     if (formErrors.services) {
       setFormErrors((prev) => ({ ...prev, services: '' }));
     }
@@ -369,6 +374,8 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
       const check = normalizeAndValidatePhone(phoneNumber);
       if (!check.isValid) {
         errors.phoneNumber = 'Phone number must be exactly 10 digits.';
+      } else if (manualFormDuplicateWarning) {
+        errors.phoneNumber = 'Duplicate: This phone was already captured as a lead in the last 30 days.';
       }
     }
 
@@ -389,6 +396,19 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
     setSubmitting(true);
     try {
       const normalizedPhone = normalizeAndValidatePhone(phoneNumber).normalized;
+      
+      // Perform a final duplicate check in case debounce hasn't completed
+      const checkRes = await leadApi.validateLeads([normalizedPhone]);
+      const isDuplicate = (checkRes.data?.duplicates || []).length > 0;
+      if (isDuplicate) {
+        setManualFormDuplicateWarning(true);
+        setFormErrors(prev => ({
+          ...prev,
+          phoneNumber: 'Duplicate: This phone was already captured as a lead in the last 30 days.'
+        }));
+        setSubmitting(false);
+        return;
+      }
       
       const payload = {
         fullName: fullName.trim(),
@@ -1670,9 +1690,9 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
             <button
               type="button"
               onClick={handleManualSubmit}
-              disabled={!isFormValid || submitting}
+              disabled={!isFormValid || submitting || checkingDuplicate}
               className={`flex-1 py-2.5 rounded-lg text-xs font-bold text-white transition-all border-0 shadow-sm flex items-center justify-center gap-1.5 ${
-                !isFormValid || submitting
+                !isFormValid || submitting || checkingDuplicate
                   ? 'bg-stone-400 cursor-not-allowed pointer-events-none opacity-70'
                   : 'bg-gradient-to-br from-[#b89047] to-[#8f6d2e] hover:brightness-110 cursor-pointer'
               }`}
