@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, Search, X } from 'lucide-react';
 
 interface Option {
@@ -28,7 +29,12 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [direction, setDirection] = useState<'down' | 'up'>('down');
+  // Portal-rendered dropdown needs its own fixed-position coordinates —
+  // it's no longer a positioned descendant of `containerRef`, so it can't
+  // rely on CSS `absolute`/`top-full` anchored to that parent anymore.
+  const [coords, setCoords] = useState<React.CSSProperties | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const selectedOption = options.find((opt) => opt.value === value);
@@ -51,7 +57,14 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      // The dropdown itself is portalled to <body>, so it's no longer a
+      // descendant of containerRef — has to be checked separately, or every
+      // click on an option/the search box would look like an outside click
+      // and close the menu before onClick ever fires.
+      const inTrigger = containerRef.current?.contains(target) ?? false;
+      const inDropdown = dropdownRef.current?.contains(target) ?? false;
+      if (!inTrigger && !inDropdown) {
         setIsOpen(false);
       }
     };
@@ -59,21 +72,36 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const updatePosition = () => {
+    if (!containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    // Dropdown max-h is 240px. With search bar and padding, it is around 280px.
+    const openUp = spaceBelow < 280 && rect.top > 280;
+    setDirection(openUp ? 'up' : 'down');
+    setCoords(
+      openUp
+        ? { position: 'fixed', bottom: window.innerHeight - rect.top + 6, left: rect.left, width: rect.width }
+        : { position: 'fixed', top: rect.bottom + 6, left: rect.left, width: rect.width }
+    );
+  };
+
   useEffect(() => {
     if (isOpen) {
       setSearchTerm('');
       setTimeout(() => { searchInputRef.current?.focus(); }, 50);
+      updatePosition();
 
-      if (containerRef.current) {
-        const rect = containerRef.current.getBoundingClientRect();
-        const spaceBelow = window.innerHeight - rect.bottom;
-        // Dropdown max-h is 240px. With search bar and padding, it is around 280px.
-        if (spaceBelow < 280 && rect.top > 280) {
-          setDirection('up');
-        } else {
-          setDirection('down');
-        }
-      }
+      // Rendered via portal now (see below), so it's no longer positioned
+      // relative to `containerRef` — has to be re-measured on scroll/resize
+      // or it'd stay glued to its opening position while the page underneath
+      // moves.
+      window.addEventListener('scroll', updatePosition, true);
+      window.addEventListener('resize', updatePosition);
+      return () => {
+        window.removeEventListener('scroll', updatePosition, true);
+        window.removeEventListener('resize', updatePosition);
+      };
     }
   }, [isOpen]);
 
@@ -122,17 +150,21 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         />
       </button>
 
-      {/* Dropdown */}
-      {isOpen && (
+      {/* Dropdown — portalled to <body> so it can never get trapped or
+          visually blended by an ancestor's `overflow`/stacking context
+          (e.g. a scroll container or a `relative overflow-hidden` page
+          wrapper), which is what caused it to render underneath/through
+          page content despite the high z-index. */}
+      {isOpen && coords && createPortal(
         <div
+          ref={dropdownRef}
           style={{
             backgroundColor: 'var(--card-bg)',
             borderColor: 'var(--border)',
             boxShadow: 'var(--shadow-modal)',
+            ...coords,
           }}
-          className={`absolute z-[9999] left-0 w-full border rounded-xl overflow-hidden animate-fade-in max-h-60 flex flex-col ${
-            direction === 'up' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-          }`}
+          className="z-[9999] border rounded-xl overflow-hidden animate-fade-in max-h-60 flex flex-col"
         >
           {/* Search bar */}
           <div
@@ -189,7 +221,8 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
               })
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
