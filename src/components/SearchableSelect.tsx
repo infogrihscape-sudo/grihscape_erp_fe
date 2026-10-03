@@ -164,7 +164,16 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
             boxShadow: 'var(--shadow-modal)',
             ...coords,
           }}
-          className="z-[9999] border rounded-xl overflow-hidden animate-fade-in max-h-60 flex flex-col"
+          // z-[9999] used to be "high enough", but this is a shared component
+          // dropped into many modals across the app whose own backdrops range
+          // from z-[9998] up to z-[99999] (e.g. ProspectWorkflowDetail.tsx's
+          // several modals sit at z-[10000]) — any of those beats a fixed
+          // 9999 regardless of DOM/mount order, since both are independent
+          // <body> portal siblings and an explicit z-index always wins over
+          // paint order. Max signed 32-bit int is the standard "always on
+          // top, full stop" value so this never loses that race again, no
+          // matter what z-index some future modal picks.
+          className="z-[2147483647] border rounded-xl overflow-hidden animate-fade-in max-h-60 flex flex-col"
         >
           {/* Search bar */}
           <div
