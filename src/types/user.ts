@@ -13,6 +13,8 @@ export interface User {
   isOnline?: boolean;
   lastLoginAt?: string | null;
   lastLogoutAt?: string | null;
+  /** Last activity (any signed-in request); online = active in the last few minutes */
+  lastSeenAt?: string | null;
   lastLoginLatitude?: number | null;
   lastLoginLongitude?: number | null;
 }
