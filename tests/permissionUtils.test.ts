@@ -51,3 +51,17 @@ describe('access editor helpers', () => {
     expect(apiError(new Error('x'), 'fallback')).toBe('fallback');
   });
 });
+
+describe('missingDeps', async () => {
+  const { missingDeps } = await import('../src/components/access/permissionUtils');
+  const p = { key: 'site.submit', level: 'WRITE' as const, label: 'x', ui: 'x', scoped: true, requires: [['site.view'], ['projects.view']] };
+  it('lists each unmet dependency group', () => {
+    expect(missingDeps(p, {})).toEqual([['site.view'], ['projects.view']]);
+    expect(missingDeps(p, { 'site.view': 'ASSIGNED' })).toEqual([['projects.view']]);
+    expect(missingDeps(p, { 'site.view': 'ASSIGNED', 'projects.view': 'ASSIGNED' })).toEqual([]);
+  });
+  it('any one key of a group is enough; no requires means nothing missing', () => {
+    expect(missingDeps({ ...p, requires: [['issued.view', 'pipeline.view']] }, { 'pipeline.view': 'ALL' })).toEqual([]);
+    expect(missingDeps({ ...p, requires: undefined }, {})).toEqual([]);
+  });
+});

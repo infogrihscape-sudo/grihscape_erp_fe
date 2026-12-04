@@ -5,7 +5,11 @@ export type Scope = 'OWN' | 'ASSIGNED' | 'ALL';
 export type PermLevel = 'READ' | 'WRITE' | 'APPROVE' | 'SPECIAL';
 export type PermSet = Record<string, Scope>;
 
-export interface CatalogPermission { key: string; level: PermLevel; label: string; ui: string; scoped: boolean }
+export interface CatalogPermission {
+  key: string; level: PermLevel; label: string; ui: string; scoped: boolean;
+  /** Dependencies from the server: each list means "any one of these", every list is needed. */
+  requires?: string[][];
+}
 export interface CatalogModule { id: string; name: string; area: string; scopeType: 'PROJECT' | 'OWN' | null; permissions: CatalogPermission[] }
 export interface ExistingOverride { key: string; effect: 'GRANT' | 'REVOKE'; scope: string | null; reason: string; expiresAt: string | null; expired?: boolean }
 
@@ -42,6 +46,10 @@ export function buildOverrides(role: PermSet, desired: PermSet, existing: Existi
   }
   return out;
 }
+
+/** Dependencies of a permission that `value` does not satisfy. */
+export const missingDeps = (p: CatalogPermission, value: PermSet): string[][] =>
+  (p.requires ?? []).filter(group => !group.some(k => value[k]));
 
 /** End of the chosen day, as ISO, or null. */
 export const endOfDayIso = (d: string) => (d ? new Date(`${d}T23:59:59`).toISOString() : null);
