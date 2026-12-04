@@ -404,10 +404,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
   const [latency, setLatency] = useState(12);
 
   // Which dashboard to show is driven by dashboard.* permissions (editable per role)
+  // A widget shows only when the user may also load its data (otherwise it would show misleading zeros)
+  const canLeads       = can(user, 'leads.view');
+  const canProspects   = can(user, 'prospects.view');
   const hasAdminTab    = can(user, 'dashboard.admin_tab');
-  const hasSalesView   = can(user, 'dashboard.sales_insights');
-  const isProjectRole  = can(user, 'dashboard.project_stats') && !hasAdminTab && !hasSalesView;
-  const isAccountsRole = can(user, 'dashboard.accounts_stats') && !hasAdminTab && !hasSalesView && !isProjectRole;
+  const hasSalesView   = can(user, 'dashboard.sales_insights') && (canLeads || canProspects);
+  const hasProjectData = can(user, 'dashboard.project_stats') && can(user, 'projects.view');
+  const hasAccountsData = can(user, 'dashboard.accounts_stats') && can(user, 'accounts.dashboard');
+  const isProjectRole  = hasProjectData && !hasAdminTab && !hasSalesView;
+  const isAccountsRole = hasAccountsData && !hasAdminTab && !hasSalesView && !isProjectRole;
   /** Sales person's own view (personal/team toggle) — sales insights without the admin tab */
   const isSalesPerson  = hasSalesView && !hasAdminTab;
 
@@ -418,12 +423,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
     try {
       const canUsers = can(user, 'users.view');
       const canLogs  = can(user, 'audit.view');
-      const hasProjectAccess  = can(user, 'dashboard.project_stats');
-      const hasAccountsAccess = can(user, 'dashboard.accounts_stats');
+      const hasProjectAccess  = hasProjectData;
+      const hasAccountsAccess = hasAccountsData;
+      const none = (data: object) => Promise.resolve({ data });
 
+      // Only request what the user is allowed to see (no 403s, no wasted queries)
       const promises: Promise<any>[] = [
-        leadApi.getLeads().catch(() => ({ data: { leads: [] } })),
-        prospectApi.getProspects().catch(() => ({ data: { prospects: [] } })),
+        canLeads ? leadApi.getLeads().catch(() => ({ data: { leads: [] } })) : none({ leads: [] }),
+        canProspects ? prospectApi.getProspects().catch(() => ({ data: { prospects: [] } })) : none({ prospects: [] }),
       ];
 
       if (canUsers) {

@@ -2,13 +2,13 @@
  * PermissionMatrix — module-by-module access editor, shared by the Roles screen and the
  * per-user "Customise access" panel.
  *
- * Each module row offers: None / Read / Read & Write, an Approve switch, and a data scope
+ * Each module row offers: None / Read / Read & Write (only the levels that apply), an Approve switch, and a data scope
  * (Own / Assigned projects / All). Expanding a row shows every individual permission
  * (button / action) with its own checkbox and scope.
  */
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Lock, Search } from 'lucide-react';
-import { scopeOptions, type CatalogModule, type CatalogPermission, type PermLevel, type PermSet, type Scope } from './permissionUtils.js';
+import { scopeOptions, missingDeps, type CatalogModule, type CatalogPermission, type PermLevel, type PermSet, type Scope } from './permissionUtils.js';
 
 
 interface Props {
@@ -78,9 +78,11 @@ export const PermissionMatrix: React.FC<Props> = ({ catalog, value, onChange, re
     const next = { ...value };
     for (const p of m.permissions) {
       if (p.level === 'SPECIAL') continue;
-      const want = level === 'WRITE' ? p.level !== 'APPROVE' || !!value[p.key]
-        : level === 'READ' ? p.level === 'READ'
-        : false;
+      // Approve is its own switch: Read and Read & Write keep it as it is (approving only needs read access)
+      const want = level === 'NONE' ? false
+        : p.level === 'APPROVE' ? !!value[p.key]
+        : level === 'WRITE' ? true
+        : p.level === 'READ';
       if (want && !next[p.key]) next[p.key] = defaultScope(m, p, value);
       if (!want) delete next[p.key];
     }
@@ -118,6 +120,19 @@ export const PermissionMatrix: React.FC<Props> = ({ catalog, value, onChange, re
   })).filter(x => !q || x.perms.length > 0 || x.m.name.toLowerCase().includes(q)), [catalog, q]);
 
   const total = catalog.reduce((n, m) => n + m.permissions.length, 0);
+  // key → { label, module } for dependency messages
+  const byKey = useMemo(() => new Map(catalog.flatMap(m => m.permissions.map(p => [p.key, { p, m }] as const))), [catalog]);
+  const depLabel = (k: string) => { const e = byKey.get(k); return e ? `${e.m.name}: ${e.p.label}` : k; };
+  /** Adds the first option of each missing dependency (only what the editor may grant). */
+  const addDeps = (groups: string[][]) => {
+    const next = { ...value };
+    for (const g of groups) {
+      const k = g.find(x => canGrant(x)) ?? g[0];
+      const e = byKey.get(k);
+      if (e && !next[k]) next[k] = defaultScope(e.m, e.p, value);
+    }
+    commit(next);
+  };
   const selected = Object.keys(value).length;
 
   return (
@@ -135,7 +150,9 @@ export const PermissionMatrix: React.FC<Props> = ({ catalog, value, onChange, re
         {modules.map(({ m, perms }) => {
           const lvl = moduleLevel(m, value);
           const approveKeys = m.permissions.filter(p => p.level === 'APPROVE');
-          const hasLevels = m.permissions.some(p => p.level === 'READ' || p.level === 'WRITE');
+          const hasRead = m.permissions.some(p => p.level === 'READ');
+          const hasWrite = m.permissions.some(p => p.level === 'WRITE');
+          const hasLevels = hasRead || hasWrite;
           const approveOn = approveKeys.length > 0 && approveKeys.every(p => value[p.key]);
           const approveSome = approveKeys.some(p => value[p.key]);
           const scopes = scopeOptions(m);
@@ -143,8 +160,13 @@ export const PermissionMatrix: React.FC<Props> = ({ catalog, value, onChange, re
           const modScope = selScoped.length && selScoped.every(s => s === selScoped[0]) ? selScoped[0] : (selScoped.length ? 'MIXED' : '');
           const changed = baseline && m.permissions.some(p => (baseline[p.key] ?? null) !== (value[p.key] ?? null));
           const isOpen = open[m.id] || !!q;
+          const incomplete = m.permissions.some(p => value[p.key] && missingDeps(p, value).length > 0);
+          // Keys this level would add that the editor can't grant (they are skipped, so say so)
+          const skipped = (l: 'NONE' | 'READ' | 'WRITE') => l === 'NONE' ? [] : m.permissions
+            .filter(p => (p.level === 'READ' || (l === 'WRITE' && p.level === 'WRITE')) && !value[p.key] && !canGrant(p.key));
           const levelBtn = (l: 'NONE' | 'READ' | 'WRITE', label: string) => (
             <button type="button" disabled={readOnly} onClick={() => setLevel(m, l)}
+              title={skipped(l).length ? `You don't hold ${skipped(l).length} of these permissions, so they will be skipped: ${skipped(l).map(p => p.label).join(', ')}` : undefined}
               className={`px-2.5 py-1 text-[11px] font-semibold border-0 cursor-pointer disabled:cursor-default transition-colors ${lvl === l ? 'bg-[#b89047] text-white' : 'bg-transparent text-[var(--text-secondary)] hover:bg-[rgba(184,144,71,0.1)]'}`}>
               {label}
             </button>
@@ -156,7 +178,7 @@ export const PermissionMatrix: React.FC<Props> = ({ catalog, value, onChange, re
                   className="flex items-center gap-1.5 min-w-[190px] flex-1 text-left bg-transparent border-0 cursor-pointer p-0">
                   {isOpen ? <ChevronDown size={13} className="text-stone-400" /> : <ChevronRight size={13} className="text-stone-400" />}
                   <span>
-                    <span className="block text-[12.5px] font-bold text-[var(--text-primary)]">{m.name}{changed && <span className="ml-1.5 text-[9px] font-bold uppercase text-amber-700">differs from {baselineLabel}</span>}</span>
+                    <span className="block text-[12.5px] font-bold text-[var(--text-primary)]">{m.name}{changed && <span className="ml-1.5 text-[9px] font-bold uppercase text-amber-700">differs from {baselineLabel}</span>}{incomplete && <span className="ml-1.5 text-[9px] font-bold uppercase text-rose-600" title="Some ticked permissions need another permission to work. Expand to see.">needs other permissions</span>}</span>
                     <span className="block text-[10.5px] text-[var(--text-muted)]">{m.area}</span>
                   </span>
                 </button>
@@ -165,8 +187,9 @@ export const PermissionMatrix: React.FC<Props> = ({ catalog, value, onChange, re
                   <>
                     <div className="inline-flex rounded-lg border border-[var(--border)] overflow-hidden">
                       {levelBtn('NONE', 'None')}
-                      {levelBtn('READ', 'Read')}
-                      {levelBtn('WRITE', 'Read & Write')}
+                      {/* Only offer levels that change something: view-only areas have no "Read & Write" */}
+                      {hasRead && levelBtn('READ', 'Read')}
+                      {hasWrite && levelBtn('WRITE', hasRead ? 'Read & Write' : 'Write')}
                     </div>
                     {lvl === 'CUSTOM' && <span className="text-[10px] font-bold uppercase text-stone-500">Custom</span>}
                   </>
@@ -202,6 +225,7 @@ export const PermissionMatrix: React.FC<Props> = ({ catalog, value, onChange, re
                     const on = !!value[p.key];
                     const locked = !on && !canGrant(p.key);
                     const diff = baseline && (baseline[p.key] ?? null) !== (value[p.key] ?? null);
+                    const missing = on ? missingDeps(p, value) : [];
                     return (
                       <div key={p.key} className={`flex flex-wrap items-center gap-2 px-2 py-1.5 rounded-lg ${diff ? 'bg-amber-100/60 dark:bg-amber-900/20' : 'hover:bg-[rgba(184,144,71,0.05)]'}`}>
                         <label className={`flex items-start gap-2 flex-1 min-w-[220px] ${readOnly || locked ? '' : 'cursor-pointer'}`}>
@@ -212,6 +236,12 @@ export const PermissionMatrix: React.FC<Props> = ({ catalog, value, onChange, re
                             {locked && <span className="ml-1.5 inline-flex items-center gap-0.5 text-[9.5px] text-stone-400"><Lock size={9} />you don't have this</span>}
                             {diff && <span className="ml-1.5 text-[9.5px] font-bold text-amber-700">{baseline![p.key] ? (on ? `scope changed` : `removed from ${baselineLabel}`) : `added to ${baselineLabel}`}</span>}
                             <span className="block text-[10.5px] text-[var(--text-muted)]">{p.ui} · <code className="text-[10px]">{p.key}</code></span>
+                            {on && missing.length > 0 && (
+                              <span className="block text-[10.5px] font-semibold text-rose-600">
+                                Won't work without {missing.map(g => g.map(depLabel).join(' or ')).join(', and ')}
+                                {!readOnly && <button type="button" onClick={(e) => { e.preventDefault(); addDeps(missing); }} className="ml-1.5 underline bg-transparent border-0 p-0 cursor-pointer text-rose-600 font-bold">Add</button>}
+                              </span>
+                            )}
                           </span>
                         </label>
                         {on && p.scoped && scopes.length > 1 && (
