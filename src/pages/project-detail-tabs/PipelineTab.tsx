@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { canOnProject } from '../../utils/projectAccess.js';
+import { isSuperAdminUser } from '../../config/permissions.js';
 import { createPortal } from 'react-dom';
 import { projectApi, fileUrl } from '../../services/api.js';
 import { makeUniqueFileName } from '../../utils/validators.js';
@@ -59,20 +61,24 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
   const [loadingRemarks, setLoadingRemarks] = useState(false);
   const [submittingRemark, setSubmittingRemark] = useState(false);
 
-  const isAdmin        = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isSuperAdmin   = isAdmin; // Admin has same pipeline authority as Super Admin
-  const isRealSuperAdmin = currentUser.role === 'Super Admin';
+  // Super Admin may change the pipeline even after approval (backend rule for the locked system role)
+  const isRealSuperAdmin = isSuperAdminUser(currentUser);
   const isPM           = project.assignment?.projectManager?.id === currentUser.id;
-  const isArch         = currentUser.role === 'Project Architect' || currentUser.role === 'Junior Architect';
   const isCompleted    = project.status === 'COMPLETED';
-  const isAssignedArch = (currentUser.role === 'Project Architect' && project.assignment?.projectArchitect?.id === currentUser.id) ||
-                         (currentUser.role === 'Junior Architect'   && project.assignment?.juniorArchitect?.id  === currentUser.id);
-  const canManage      = isAdmin || isPM;
-  const canSendToSE    = isAdmin || isPM || currentUser.role === 'Project Architect';
-  const canSeeRemarks  = isAdmin || isPM || isArch;
+  const canManage      = canOnProject(currentUser, 'pipeline.assign', project, ['pm']);   // team + full status list
+  const canUpdate      = canOnProject(currentUser, 'pipeline.update', project);
+  const canUploadFile  = canOnProject(currentUser, 'pipeline.upload', project);
+  const canReqDelete   = canOnProject(currentUser, 'pipeline.request_delete', project);
+  const canDelete      = canOnProject(currentUser, 'pipeline.delete', project);
+  const canApproveL1   = canOnProject(currentUser, 'pipeline.approve_l1', project, ['pm']);
+  const canApproveFinal = canOnProject(currentUser, 'pipeline.approve_final', project);
+  const canApproveType = canOnProject(currentUser, 'pipeline.type_approve', project);
+  const canRequestType = canOnProject(currentUser, 'pipeline.type_request', project);
+  const canSendToSE    = canOnProject(currentUser, 'pipeline.send_se', project);
+  const canSeeRemarks  = canOnProject(currentUser, 'pipeline.remarks', project);
   const hasAnyApproval = pipeline?.approvedByPM || pipeline?.approvedByAdmin;
-  const canAddDrawings = !isCompleted && (
-    isRealSuperAdmin || (!hasAnyApproval && (canManage || isAssignedArch))
+  const canAddDrawings = !isCompleted && canOnProject(currentUser, 'pipeline.add', project, ['pm', 'architect']) && (
+    isRealSuperAdmin || !hasAnyApproval
   );
 
   const fetchPipeline = useCallback(async () => {
@@ -93,7 +99,7 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
     if (showAddDrawing) {
       projectApi.getDrawingMaster(project.id).then(r => setDrawingMaster(r.data.drawings ?? [])).catch(() => {});
       projectApi.getAssignableUsers().then(r => {
-        setArchitects((r.data.users ?? []).filter((u: any) => ['Project Architect', 'Junior Architect'].includes(u.role.name)));
+        setArchitects((r.data.users ?? []).filter((u: any) => u.eligibleAs?.some((s: string) => s === 'architect' || s === 'jr_architect')));
       }).catch(() => {});
     }
   }, [showAddDrawing, project.id]);
@@ -101,7 +107,7 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
   useEffect(() => {
     if (showAssignModal) {
       projectApi.getAssignableUsers().then(r => {
-        setArchitects((r.data.users ?? []).filter((u: any) => ['Project Architect', 'Junior Architect'].includes(u.role.name)));
+        setArchitects((r.data.users ?? []).filter((u: any) => u.eligibleAs?.some((s: string) => s === 'architect' || s === 'jr_architect')));
       }).catch(() => {});
     }
   }, [showAssignModal]);
@@ -467,7 +473,7 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
   return (
     <div className="space-y-3">
       {/* PM next-step prompt */}
-      {!bothApproved && isPM && (
+      {!bothApproved && isPM && canApproveL1 && (
         <div className="flex items-start gap-3 px-4 py-3 bg-blue-50 border border-blue-200 rounded-xl">
           <AlertTriangle size={14} className="text-blue-500 mt-0.5 shrink-0" />
           <div className="text-[11.5px] text-blue-800">
@@ -481,7 +487,7 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
           </div>
         </div>
       )}
-      {allDrawingsApproved && !pipeline.approvedByPM && isPM && (
+      {allDrawingsApproved && !pipeline.approvedByPM && canApproveL1 && (
         <div className="flex items-center gap-3 px-4 py-3 bg-emerald-50 border border-emerald-300 rounded-xl">
           <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
           <p className="text-[12px] font-bold text-emerald-800">All drawings approved — ready for your PM sign-off below.</p>
@@ -514,12 +520,12 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
           </div>
         )}
         <div className="flex gap-2 mt-3 flex-wrap">
-          {canManage && !pipeline.approvedByPM && (isPM || isSuperAdmin) && (
+          {canApproveL1 && !pipeline.approvedByPM && (
             <button onClick={handleApprovePM} disabled={submitting || (pipeline.drawings ?? []).length === 0} className={btnPrimary}>
               {submitting ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />} Approve as PM
             </button>
           )}
-          {isSuperAdmin && !pipeline.approvedByAdmin && (
+          {canApproveFinal && !pipeline.approvedByAdmin && (
             <button onClick={handleApproveAdmin} disabled={submitting || (pipeline.drawings ?? []).length === 0} className={btnPrimary}>
               {submitting ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />} Approve as Admin
             </button>
@@ -558,7 +564,7 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
                     <p className="text-[11px] text-rose-600 mt-0.5">Reason: {r.rejectionReason}</p>
                   )}
                 </div>
-                {isSuperAdmin && r.status === 'PENDING' && (
+                {canApproveType && r.status === 'PENDING' && (
                   <div className="flex gap-1.5 shrink-0">
                     <button onClick={() => handleApproveDrawingRequest(r.id)} className={btnPrimary}><CheckCircle2 size={10} /> Approve</button>
                     <button onClick={() => setRejectForm({ id: r.id, reason: '' })} className={btnDanger}><X size={10} /> Reject</button>
@@ -723,7 +729,7 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
                     
                     {/* Actions Column */}
                     <div className="md:col-span-2 border-t md:border-t-0 md:border-l border-[var(--border)]/40 pt-3 md:pt-0 md:pl-4 flex flex-row md:flex-col gap-1.5 items-center md:items-stretch justify-end md:justify-start w-full md:w-auto">
-                      {(canManage || isArch) && bothApproved && d.status !== 'APPROVED' && (
+                      {canUpdate && bothApproved && d.status !== 'APPROVED' && (
                         <select value={d.status} onChange={e => {
                           setStatusChangeRequest({
                             drawingId: d.id,
@@ -743,7 +749,7 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
                       )}
                       
                       <div className="flex items-center gap-1.5 w-full justify-end md:justify-stretch">
-                        {bothApproved && (canManage || isArch) && (
+                        {bothApproved && canUploadFile && (
                           <button onClick={() => { setShowFileUpload(d); setFileForm({ fileType: 'PDF', fileUrl: '', fileName: '' }); }} className={`${btnSecondary} flex-1 justify-center py-1 text-[11px]`}>
                             <Upload size={10} /> File
                           </button>
@@ -777,7 +783,7 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
                       )}
                       
                       <div className="flex items-center gap-1.5 w-full justify-end md:justify-stretch mt-auto">
-                        {isSuperAdmin && d.pendingDelete && (
+                        {canDelete && d.pendingDelete && (
                           <div className="flex gap-1 w-full">
                             <button onClick={() => handleApproveDelete(d.id)} disabled={submitting} className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 cursor-pointer transition-colors">
                               <Check size={10} /> Delete
@@ -799,7 +805,7 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
                           </button>
                         )}
                         
-                        {!isRealSuperAdmin && (canManage || isArch) && !d.pendingDelete && (
+                        {!isRealSuperAdmin && canReqDelete && !d.pendingDelete && (
                           <button onClick={() => handleRequestDelete(d.id)} title="Request deletion approval"
                             className="p-1.5 w-full rounded-lg text-rose-500 border border-rose-200 bg-rose-50 hover:bg-rose-100 cursor-pointer transition-colors flex items-center justify-center gap-1 text-[11px] font-semibold">
                             <Trash2 size={10} /> Delete
@@ -869,7 +875,7 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
                   <p className="text-[12px] text-[var(--text-muted)] text-center py-6">Loading drawings…</p>
                 )}
                 {/* Request a new drawing type */}
-                {canAddDrawings && (
+                {canAddDrawings && canRequestType && (
                   <div className="border-t border-[var(--border)] pt-3 mt-1">
                     <p className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wide mb-1">Can't find it? Request a new drawing type</p>
                     <p className="text-[10.5px] text-violet-600 mb-2">Your request will be reviewed and approved by Super Admin before appearing in the list.</p>
@@ -917,14 +923,14 @@ export function PipelineTab({ project, currentUser, onRefresh }: { project: any;
               <label className={label}>Project Architect</label>
               <select className={inputBase} value={assignForm.assignedArchitectId} onChange={e => setAssignForm(f => ({ ...f, assignedArchitectId: e.target.value }))}>
                 <option value="">— None —</option>
-                {architects.filter(u => u.role.name === 'Project Architect').map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+                {architects.filter((u: any) => u.eligibleAs?.includes('architect')).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
               </select>
             </div>
             <div>
               <label className={label}>Junior Architect</label>
               <select className={inputBase} value={assignForm.juniorArchitectId} onChange={e => setAssignForm(f => ({ ...f, juniorArchitectId: e.target.value }))}>
                 <option value="">— None —</option>
-                {architects.filter(u => u.role.name === 'Junior Architect').map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+                {architects.filter((u: any) => u.eligibleAs?.includes('jr_architect')).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
               </select>
             </div>
             <div>

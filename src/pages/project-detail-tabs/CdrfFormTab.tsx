@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { canOnProject } from '../../utils/projectAccess.js';
 import { projectApi } from '../../services/api.js';
 import type { User } from '../../context/AuthContext.js';
 import { useToast } from '../../context/ToastContext.js';
@@ -17,11 +18,8 @@ export function CdrfFormTab({ project, currentUser, onRefresh }: { project: any;
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const isPM         = project.assignment?.projectManager?.id === currentUser.id;
-  const isAdmin      = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isSuperAdmin = currentUser.role === 'Super Admin';
-  const isArch       = currentUser.role === 'Project Architect' || currentUser.role === 'Junior Architect';
-  const canEdit      = isPM || isSuperAdmin || isArch;
+  const canEdit      = canOnProject(currentUser, 'cdrf.form_edit', project, ['pm', 'architect', 'jr_architect']);
+  const canSubmit    = canOnProject(currentUser, 'cdrf.form_submit', project, ['pm']);
 
   const fetchForm = useCallback(async () => {
     setLoading(true);
@@ -110,9 +108,11 @@ export function CdrfFormTab({ project, currentUser, onRefresh }: { project: any;
           <button onClick={handleSave} disabled={saving} className={btnSecondary}>
             {saving ? <Loader2 size={12} className="animate-spin" /> : <FileText size={12} />} Save Draft
           </button>
-          <button onClick={handleSubmit} disabled={submitting} className={btnPrimary}>
-            {submitting ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />} Submit CDRF
-          </button>
+          {canSubmit && (
+            <button onClick={handleSubmit} disabled={submitting} className={btnPrimary}>
+              {submitting ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />} Submit CDRF
+            </button>
+          )}
         </div>
       )}
     </div>

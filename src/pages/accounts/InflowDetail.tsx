@@ -4,7 +4,7 @@ import { inflowApi, type InflowChallan } from '../../services/accounts.api.js';
 import type { User } from '../../context/AuthContext.js';
 import { useRouter } from '../../context/RouterContext.js';
 import { useToast } from '../../context/ToastContext.js';
-import { canWrite } from '../../config/permissions.js';
+import { can, canAll } from '../../config/permissions.js';
 import { fileUrl } from '../../services/api.js';
 import { InflowForm } from './InflowForm.js';
 import { printInflowBill } from '../../utils/printBill.js';
@@ -49,11 +49,12 @@ export const InflowDetail: React.FC<Props> = ({ currentUser, challanId }) => {
   if (loading) return <div className="p-4 max-w-2xl"><ShimmerDetailCard rows={8} /></div>;
   if (!challan) return null;
 
-  const isSuperAdmin = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isOwner = challan.createdById === (currentUser as any).userId;
-  const canEdit = canWrite(currentUser.role) && (challan.status === 'DRAFT' || challan.status === 'REJECTED');
-  const canSubmit = canWrite(currentUser.role) && (challan.status === 'DRAFT' || challan.status === 'REJECTED') && (isOwner || isSuperAdmin);
-  const canApprove = isSuperAdmin && challan.status === 'SUBMITTED';
+  const isOwner = challan.createdById === currentUser.id;
+  const isEditable = challan.status === 'DRAFT' || challan.status === 'REJECTED';
+  const canEdit = can(currentUser, 'inflow.create') && isEditable;
+  // inflow.submit scope ALL → submit anyone's; OWN → only records you created
+  const canSubmit = can(currentUser, 'inflow.submit') && isEditable && (isOwner || canAll(currentUser, 'inflow.submit'));
+  const canApprove = can(currentUser, 'inflow.approve') && challan.status === 'SUBMITTED';
 
   return (
     <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-5 max-w-3xl mx-auto w-full">

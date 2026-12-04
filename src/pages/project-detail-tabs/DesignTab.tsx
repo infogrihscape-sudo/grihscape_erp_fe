@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { canOnProject } from '../../utils/projectAccess.js';
 import { createPortal } from 'react-dom';
 import { projectApi, fileUrl } from '../../services/api.js';
 import { makeUniqueFileName } from '../../utils/validators.js';
@@ -27,16 +28,11 @@ export function DesignTab({ project, currentUser, onRefresh }: { project: any; c
   const [docViewer, setDocViewer] = useState<{ url: string; fileName: string; draft?: any } | null>(null);
   const [feedbackUploading, setFeedbackUploading] = useState(false);
 
-  const isAdmin      = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isSuperAdmin = currentUser.role === 'Super Admin';
-  const isPM         = project.assignment?.projectManager?.id === currentUser.id;
-  const isArch       = project.assignment?.projectArchitect?.id === currentUser.id ||
-                       project.assignment?.juniorArchitect?.id === currentUser.id;
   const isCompleted          = project.status === 'COMPLETED';
-  const canUpload            = !isCompleted && (isAdmin || isArch);
-  const canReview            = !isCompleted && isAdmin;
-  const canSend              = !isCompleted && (isAdmin || isPM);
-  const canRecordClientResp  = !isCompleted && (isAdmin || isPM);
+  const canUpload            = !isCompleted && canOnProject(currentUser, 'design.upload', project, ['architect', 'jr_architect']);
+  const canReview            = !isCompleted && canOnProject(currentUser, 'design.review', project);
+  const canSend              = !isCompleted && canOnProject(currentUser, 'design.send', project, ['pm']);
+  const canRecordClientResp  = !isCompleted && canOnProject(currentUser, 'design.client_response', project, ['pm']);
 
   const clientEmail = project.prospect?.client?.email;
   const clientName  = project.prospect?.client?.clientName;

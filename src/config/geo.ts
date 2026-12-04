@@ -1,9 +1,5 @@
-export const GEO_CONFIG = {
-  enabled: import.meta.env.VITE_NODE_ENV === 'PRODUCTION',
-  officeLat: Number(import.meta.env.VITE_OFFICE_LAT ?? 28.493753),
-  officeLng: Number(import.meta.env.VITE_OFFICE_LNG ?? 77.020424),
-  radiusMeters: Number(import.meta.env.VITE_OFFICE_RADIUS_METERS ?? 20),
-} as const;
+/** Office geo-fence for the signed-in user, sent by the server at login (null = not enforced for this user). */
+export type GeoFence = { lat: number; lng: number; radiusMeters: number };
 
 /** Haversine distance in metres between two coordinates. */
 export function getDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {

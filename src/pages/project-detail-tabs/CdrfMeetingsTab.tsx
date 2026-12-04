@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { canOnProject } from '../../utils/projectAccess.js';
 import { projectApi } from '../../services/api.js';
 import type { User } from '../../context/AuthContext.js';
 import { useToast } from '../../context/ToastContext.js';
@@ -19,15 +20,12 @@ export function CdrfMeetingsTab({ project, currentUser }: { project: any; curren
   const [selectedMeeting, setSelectedMeeting] = useState<any>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const isPM         = project.assignment?.projectManager?.id === currentUser.id;
-  const isAdmin      = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isSuperAdmin = currentUser.role === 'Super Admin';
-  const isArch       = currentUser.role === 'Project Architect' && project.assignment?.projectArchitect?.id === currentUser.id;
   const isCompleted  = project.status === 'COMPLETED';
-  const canSchedule       = !isCompleted && (isPM || isSuperAdmin);
-  const canRequestMeeting = !isCompleted && isArch;
-  const canLogFollowUp    = !isCompleted && (isPM || isSuperAdmin || isArch);
-  const canManage         = canSchedule;
+  const canSchedule       = !isCompleted && canOnProject(currentUser, 'cdrf.meeting_schedule', project, ['pm']);
+  const canRequestMeeting = !isCompleted && !canSchedule && canOnProject(currentUser, 'cdrf.meeting_request', project, ['architect']);
+  const canLogFollowUp    = !isCompleted && canOnProject(currentUser, 'cdrf.followup', project, ['pm', 'architect']);
+  const canManage         = !isCompleted && canOnProject(currentUser, 'cdrf.meeting_update', project, ['pm']);
+  const canApprove        = !isCompleted && canOnProject(currentUser, 'cdrf.meeting_approve', project, ['pm']);
 
   const [meetForm, setMeetForm] = useState({ meetingType: 'OFFLINE', scheduledAt: '', notes: '', meetingLink: '' });
   const [fuForm, setFuForm] = useState({ type: 'GENERAL_NOTE', notes: '', meetingId: '' });
@@ -230,7 +228,7 @@ export function CdrfMeetingsTab({ project, currentUser }: { project: any; curren
                           <SquarePen size={11} /> Update
                         </button>
                       )}
-                      {canSchedule && m.status === 'PENDING_PM_APPROVAL' && (
+                      {canApprove && m.status === 'PENDING_PM_APPROVAL' && (
                         <button
                           onClick={() => handleApproveMeeting(m.id)}
                           disabled={submitting}

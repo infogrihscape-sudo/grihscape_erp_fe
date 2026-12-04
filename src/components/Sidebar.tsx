@@ -6,7 +6,7 @@ import {
   TrendingDown, Users2,
 } from 'lucide-react';
 import type { User } from '../context/AuthContext.js';
-import { ROLE_ROUTES } from '../config/permissions.js';
+import { allowedRoutes } from '../config/permissions.js';
 import { useTheme } from '../context/ThemeContext.js';
 import { useRouter } from '../context/RouterContext.js';
 
@@ -102,6 +102,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setIsMobileOpen(false);
   };
 
+  const userRoutes = allowedRoutes(user);
+
   const navItem = (item: SidebarItem) => {
     // Expandable group
     if (item.subItems) {
@@ -149,7 +151,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {expanded && !isCollapsed && (
             <ul className="mt-0.5 ml-4 flex flex-col gap-0.5 border-l border-[#2a2d3a] pl-2.5">
-              {item.subItems.map(child => {
+              {item.subItems.filter(child => userRoutes.includes(child.route)).map(child => {
                 const childActive = path === child.route || path.startsWith(child.route + '/');
                 return (
                   <li
@@ -261,7 +263,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* ── Nav items ── */}
       <ul className="flex flex-col gap-0.5 flex-1 list-none overflow-y-auto">
-        {ROLE_ROUTES[user.role]?.map((route) => {
+        {userRoutes.map((route) => {
           // Skip routes that are rendered inside a group
           if (GROUP_CHILD_ROUTES.has(route)) return null;
           const item = SIDEBAR_ITEMS.find((i) => i.route === route);

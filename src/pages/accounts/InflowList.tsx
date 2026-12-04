@@ -4,7 +4,7 @@ import { inflowApi, type InflowChallan } from '../../services/accounts.api.js';
 import type { User } from '../../context/AuthContext.js';
 import { useRouter } from '../../context/RouterContext.js';
 import { useToast } from '../../context/ToastContext.js';
-import { canWrite } from '../../config/permissions.js';
+import { can } from '../../config/permissions.js';
 import { fileUrl } from '../../services/api.js';
 import { InflowForm } from './InflowForm.js';
 import { ShimmerTable } from '../../components/Shimmer.js';
@@ -45,7 +45,7 @@ export const InflowList: React.FC<Props> = ({ currentUser }) => {
 
   useEffect(() => { load(); }, [load]);
 
-  const canAct = canWrite(currentUser.role);
+  const canAct = can(currentUser, 'inflow.create');
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden p-4 gap-4">

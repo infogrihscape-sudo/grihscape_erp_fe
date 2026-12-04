@@ -109,6 +109,11 @@ export const Login: React.FC = () => {
     setLoading(true); setError(null); setSuccessMsg(null);
     try {
       const res = await sendOtp(trimmedPhone);
+      // Local testing only (backend started with DEV_SKIP_OTP; never in a production build or server)
+      if (import.meta.env.DEV && res.devSkipOtp) {
+        await signIn(trimmedPhone, '000000');
+        return;
+      }
       setSuccessMsg(res.message);
       showToast(res.message, 'success');
       setStep(2);
@@ -130,7 +135,19 @@ export const Login: React.FC = () => {
       return;
     }
     setLoading(true); setError(null);
-    
+    try {
+      await signIn(phone, otp);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Invalid or expired code.';
+      setError(errMsg);
+      showToast(errMsg, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /** Reads location (needed by the production geo-fence), then verifies the code. Throws on failure. */
+  const signIn = async (phoneNo: string, code: string) => {
     const getPosition = (): Promise<GeolocationPosition | null> => {
       return new Promise((resolve) => {
         if (!navigator.geolocation) {
@@ -145,27 +162,19 @@ export const Login: React.FC = () => {
       });
     };
 
-    try {
-      let lat = coords?.latitude;
-      let lng = coords?.longitude;
+    let lat = coords?.latitude;
+    let lng = coords?.longitude;
 
-      if (!lat || !lng) {
-        const position = await getPosition();
-        if (position) {
-          lat = position.coords.latitude;
-          lng = position.coords.longitude;
-        }
+    if (!lat || !lng) {
+      const position = await getPosition();
+      if (position) {
+        lat = position.coords.latitude;
+        lng = position.coords.longitude;
       }
-
-      await verifyOtp(phone, otp, lat, lng);
-      showToast('Logged in successfully!', 'success');
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : 'Invalid or expired code.';
-      setError(errMsg);
-      showToast(errMsg, 'error');
-    } finally {
-      setLoading(false);
     }
+
+    await verifyOtp(phoneNo, code, lat, lng);
+    showToast('Logged in successfully!', 'success');
   };
 
   const handleResendOtp = async () => {

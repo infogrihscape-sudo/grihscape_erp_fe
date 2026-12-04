@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { can, canAll } from '../config/permissions.js';
 import { useRouter } from '../context/RouterContext.js';
 import { useToast } from '../context/ToastContext.js';
 import { tenderApi, fileUrl } from '../services/api.js';
@@ -17,6 +18,7 @@ interface TendersManagementProps {
     name: string;
     email: string;
     role: string;
+    permissions?: Record<string, 'OWN' | 'ASSIGNED' | 'ALL'>;
   };
   tenderId: string | null;
 }
@@ -64,8 +66,16 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isSubmittingForm, setIsSubmittingForm] = useState(false);
 
-  const isAdmin = currentUser.role === 'Admin' || currentUser.role === 'Super Admin';
-  const isSuperAdmin = isAdmin; // Admin has same tender authority as Super Admin
+  const canCreateTender = can(currentUser, 'tenders.create');
+  const canApproveTender = can(currentUser, 'tenders.approve');
+  const canEditAny   = canAll(currentUser, 'tenders.edit');     // scope ALL → any tender, any status
+  const canDeleteAny = canAll(currentUser, 'tenders.delete');   // delete / restore / show deleted
+  /** Edit: scope ALL → any tender; OWN → own tenders that were rejected. */
+  const canEditTender = (t: { createdBy: string; status: string }) =>
+    can(currentUser, 'tenders.edit') && (canEditAny || (t.createdBy === currentUser.id && t.status === 'REJECTED'));
+  /** Delete: scope ALL → any tender; OWN → own rejected tenders. */
+  const canDeleteTender = (t: { createdBy: string; status: string }) =>
+    can(currentUser, 'tenders.delete') && (canDeleteAny || (t.createdBy === currentUser.id && t.status === 'REJECTED'));
 
   // ── Fetch Tenders ──────────────────────────────────────────────────────────
   const fetchTenders = useCallback(async () => {
@@ -691,9 +701,7 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
     const isUnderApproval = selectedTender.status === 'UNDER_APPROVAL';
     const isRejected = selectedTender.status === 'REJECTED';
     
-    const isOwner = selectedTender.createdBy === currentUser.id;
-    const canEdit = isRejected || isSuperAdmin;
-    const canDelete = isRejected || isSuperAdmin;
+    void isRejected;
 
     return (
       <div className="animate-fade-in w-full h-full flex flex-col min-h-0 overflow-y-auto px-5 py-4 gap-4">
@@ -717,7 +725,7 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
 
           <div className="flex items-center gap-2">
             {/* Approval controls for Super Admin only */}
-            {isUnderApproval && isSuperAdmin && (
+            {isUnderApproval && canApproveTender && (
               <>
                 <button
                   onClick={() => handleApproveTender(selectedTender.id)}
@@ -735,7 +743,7 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
             )}
 
             {/* Edit */}
-            {canEdit && (isOwner || isSuperAdmin) && (
+            {canEditTender(selectedTender) && (
               <button
                 onClick={() => navigate(`/tenders/${selectedTender.id}/edit`)}
                 className="inline-flex items-center gap-1 px-3 py-1.5 border border-[var(--border)] rounded-lg text-[11px] font-semibold bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-secondary)] shadow-sm transition-colors cursor-pointer"
@@ -745,7 +753,7 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
             )}
 
             {/* Delete */}
-            {canDelete && (isOwner || isSuperAdmin) && (
+            {canDeleteTender(selectedTender) && (
               <button
                 onClick={() => handleSoftDelete(selectedTender.id)}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold text-rose-600 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 cursor-pointer"
@@ -951,7 +959,7 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
           </div>
 
           {/* Show Soft Deleted toggle (Admin only) */}
-          {isAdmin && (
+          {canDeleteAny && (
             <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)] font-semibold border border-[var(--border)] bg-[var(--card-bg)] rounded-lg px-3 py-1.5 cursor-pointer shadow-sm select-none">
               <input
                 type="checkbox"
@@ -973,7 +981,7 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
           </button>
 
           {/* Create Button — hidden for Admin (view-only) */}
-          {!isAdmin || isSuperAdmin ? (
+          {canCreateTender ? (
             <button
               onClick={() => navigate('/tenders/new')}
               className="inline-flex items-center gap-1 px-4 py-2 rounded-lg text-[11.5px] font-bold text-white bg-gradient-to-br from-[#b89047] to-[#9e7735] hover:opacity-95 transition-all border-0 shadow-sm cursor-pointer"
@@ -1045,7 +1053,7 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
                         </button>
                         
                         {/* Edit button */}
-                        {(tender.status === 'REJECTED' || isSuperAdmin) && (tender.createdBy === currentUser.id || isSuperAdmin) && !tender.isDeleted && (
+                        {canEditTender(tender) && !tender.isDeleted && (
                           <button
                             onClick={() => navigate(`/tenders/${tender.id}/edit`)}
                             className="p-1 border border-[var(--border)] bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] rounded-md text-[#b89047] transition shadow-xs cursor-pointer"
@@ -1056,7 +1064,7 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
                         )}
 
                         {/* Super Admin approval shortcut */}
-                        {tender.status === 'UNDER_APPROVAL' && isSuperAdmin && !tender.isDeleted && (
+                        {tender.status === 'UNDER_APPROVAL' && canApproveTender && !tender.isDeleted && (
                           <button
                             onClick={() => handleApproveTender(tender.id)}
                             className="p-1 border border-[var(--border)] bg-[var(--card-bg)] hover:bg-emerald-50 dark:hover:bg-emerald-950/20 rounded-md text-emerald-500 transition shadow-xs cursor-pointer"
@@ -1067,7 +1075,7 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
                         )}
 
                         {/* Restore button */}
-                        {tender.isDeleted && isSuperAdmin && (
+                        {tender.isDeleted && canDeleteAny && (
                           <button
                             onClick={() => handleRestoreTender(tender.id)}
                             className="p-1 border border-[var(--border)] bg-[var(--card-bg)] hover:bg-amber-50 dark:hover:bg-amber-950/20 rounded-md text-[#b89047] transition shadow-xs cursor-pointer"
@@ -1078,7 +1086,7 @@ export const TendersManagement: React.FC<TendersManagementProps> = ({ currentUse
                         )}
 
                         {/* Delete button */}
-                        {!tender.isDeleted && (tender.createdBy === currentUser.id || isSuperAdmin) && (tender.status === 'REJECTED' || isSuperAdmin) && (
+                        {!tender.isDeleted && canDeleteTender(tender) && (
                           <button
                             onClick={() => handleSoftDelete(tender.id)}
                             className="p-1 border border-[var(--border)] bg-[var(--card-bg)] hover:bg-rose-50 dark:hover:bg-rose-950/20 rounded-md text-rose-500 transition shadow-xs cursor-pointer"

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useRouter } from '../context/RouterContext.js';
 import { ShimmerList } from '../components/Shimmer.js';
-import { canWrite } from '../config/permissions.js';
+import { can } from '../config/permissions.js';
 import { btnPrimary } from '../components/ui/styles.js';
 import { EmptyState } from '../components/ui/EmptyState.js';
 
@@ -83,10 +83,11 @@ export const ContractsScreen: React.FC<Props> = ({ currentUser }) => {
   const [sendEmail,  setSendEmail]  = useState('');
   const [sending,    setSending]    = useState(false);
 
-  const isAdmin     = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isSuperAdmin = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isAccounts  = currentUser.role === 'Accounts';
-  const userCanWrite = canWrite(currentUser.role);
+  const canCreate  = can(currentUser, 'contracts.create');
+  const canUpload  = can(currentUser, 'contracts.upload');
+  const canSend    = can(currentUser, 'contracts.send');
+  const canApprove = can(currentUser, 'contracts.approve');
+  const canVerifyPayment = can(currentUser, 'prospects.payment_verify');
 
   const [verifying, setVerifying] = useState<string | null>(null); // contract id being verified
   // Per-contract: editable revised payment amount for accounts verification
@@ -289,7 +290,7 @@ export const ContractsScreen: React.FC<Props> = ({ currentUser }) => {
           <button onClick={fetchAll} className={btnSecondary} disabled={loading}>
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
           </button>
-          {userCanWrite && (
+          {canCreate && (
             <button onClick={() => { setShowDraftModal(true); setSelectedProspectId(''); }} className={btnPrimary}>
               <Plus size={14} /> New Contract
             </button>
@@ -389,7 +390,7 @@ export const ContractsScreen: React.FC<Props> = ({ currentUser }) => {
                   <div className="border-t border-[var(--border-subtle)] pt-2 space-y-2">
 
                     {/* Upload Draft PDF — PENDING only, write roles only */}
-                    {!isApproved && userCanWrite && (
+                    {!isApproved && canUpload && (
                       <button
                         onClick={() => triggerUpload(c.id, 'draft')}
                         disabled={(uploading && uploadFor === c.id) || hasDraftPdf}
@@ -404,7 +405,7 @@ export const ContractsScreen: React.FC<Props> = ({ currentUser }) => {
                     )}
 
                     {/* Approve — Super Admin only, PENDING only */}
-                    {isSuperAdmin && !isApproved && (
+                    {canApprove && !isApproved && (
                       <button
                         onClick={() => handleApprove(c.id)}
                         disabled={!hasDraftPdf}
@@ -414,13 +415,13 @@ export const ContractsScreen: React.FC<Props> = ({ currentUser }) => {
                         <CheckCircle2 size={13} /> Approve Contract
                       </button>
                     )}
-                    {isSuperAdmin && !isApproved && !hasDraftPdf && (
+                    {canApprove && !isApproved && !hasDraftPdf && (
                       <p className="text-[10px] text-[var(--text-muted)] text-center">Upload draft PDF to enable approval</p>
                     )}
 
                     {/* APPROVED actions */}
                     {/* Send email — disabled once signed PDF is received */}
-                    {isApproved && !c.signedPdfUrl && userCanWrite && (
+                    {isApproved && !c.signedPdfUrl && canSend && (
                       <button
                         onClick={() => { setSendModal(c); setSendEmail(c.prospect?.email || ''); }}
                         className={`${btnPrimary} w-full justify-center`}
@@ -430,7 +431,7 @@ export const ContractsScreen: React.FC<Props> = ({ currentUser }) => {
                     )}
 
                     {/* Upload signed PDF — locked after upload */}
-                    {isApproved && userCanWrite && (
+                    {isApproved && canUpload && (
                       <button
                         onClick={() => triggerUpload(c.id, 'signed')}
                         disabled={(uploading && uploadFor === c.id) || !!c.signedPdfUrl}
@@ -453,7 +454,7 @@ export const ContractsScreen: React.FC<Props> = ({ currentUser }) => {
                     )}
 
                     {/* Accounts / Admin: verify payment section */}
-                    {(isAccounts || isAdmin) && c.prospect?.workflowStage === 'INITIAL_PAYMENT_RECEIVED' && (
+                    {canVerifyPayment && c.prospect?.workflowStage === 'INITIAL_PAYMENT_RECEIVED' && (
                       <div className="space-y-1.5 border border-emerald-200 dark:border-emerald-700/40 bg-emerald-50/60 dark:bg-emerald-950/20 rounded-lg p-2.5">
                         <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-400">Payment Verification</p>
                         {c.prospect.initialPaymentAmount ? (
@@ -496,7 +497,7 @@ export const ContractsScreen: React.FC<Props> = ({ currentUser }) => {
                       </div>
                     )}
                     {/* Awaiting Verification (visible to Sales / non-Accounts/non-Admins) */}
-                    {c.prospect && c.prospect.initialPaymentAmount !== null && c.prospect.workflowStage === 'INITIAL_PAYMENT_RECEIVED' && !isAccounts && !isAdmin && (
+                    {c.prospect && c.prospect.initialPaymentAmount !== null && c.prospect.workflowStage === 'INITIAL_PAYMENT_RECEIVED' && !canVerifyPayment && (
                       <div className="space-y-1.5 border border-amber-200 dark:border-amber-700/40 bg-amber-50/60 dark:bg-amber-950/20 rounded-lg p-2.5">
                         <div className="flex items-center justify-between">
                           <span className="text-[10px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-450">Payment Verification</span>

@@ -1,6 +1,6 @@
 import React, { useEffect, Suspense } from 'react';
 import { useRouter } from '../context/RouterContext.js';
-import { ROLE_ROUTES } from '../config/permissions.js';
+import { allowedRoutes, can, landingRoute } from '../config/permissions.js';
 import {
   PAGE_INFO, ROUTE_TO_TAB, VALID_PATHS, ACCOUNTS_PAYMENT_ROUTES,
   getProspectDetailId, getTenderDetailId, getProjectDetailId,
@@ -100,7 +100,7 @@ export const AppRouter: React.FC<AppRouterProps> = ({ user }) => {
   const isDelayAnalysis  = path === '/delay-analysis';
   const isLabour         = path === '/labour';
 
-  const userRoutes = ROLE_ROUTES[user.role] ?? [];
+  const userRoutes = allowedRoutes(user);
 
   const isAuthorized =
     userRoutes.includes(path) ||
@@ -121,11 +121,8 @@ export const AppRouter: React.FC<AppRouterProps> = ({ user }) => {
       getInflowDetailId(path) ||
       getOutflowDetailId(path);
 
-    if (!isKnown) {
-      const allowed = userRoutes.filter(r => !r.startsWith('__'));
-      navigate(allowed[0] || '/overview');
-    }
-  }, [path, navigate, userRoutes]);
+    if (!isKnown) navigate(landingRoute(user));
+  }, [path, navigate, user]);
 
   const pageKey = prospectId
     ? 'detail'
@@ -203,7 +200,7 @@ export const AppRouter: React.FC<AppRouterProps> = ({ user }) => {
           </Suspense>
         ) : isProspects ? (
           <Suspense fallback={<PageLoader text="Preparing Prospects Terminal…" />}>
-            {(user.role === 'Sales & Marketing' || user.role === 'Super Admin') ? (
+            {can(user, 'prospects.create') ? (
               <ProspectRequirementsSales currentUser={user} />
             ) : (
               <ProspectRequirementsAdmin currentUser={user} />

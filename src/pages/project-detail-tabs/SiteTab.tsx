@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { canOnProject } from '../../utils/projectAccess.js';
 import { projectApi } from '../../services/api.js';
 import type { User } from '../../context/AuthContext.js';
 import { useToast } from '../../context/ToastContext.js';
@@ -98,12 +99,9 @@ export function SiteTab({ project, currentUser, onRefresh }: { project: any; cur
   const [submitting, setSubmitting] = useState(false);
 
   const isCompleted    = project.status === 'COMPLETED';
-  const isAdmin        = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isSuperAdmin   = isAdmin;
-  const isPM           = project.assignment?.projectManager?.id === currentUser.id;
-  const isSiteEngineer = project.assignment?.siteEngineer?.id === currentUser.id;
-  const canEdit        = !isCompleted && (isAdmin || isSiteEngineer);
-  const canReview      = !isCompleted && (isAdmin || isPM);
+  // Scope ALL → any project; ASSIGNED → only as this project's Site Engineer / PM
+  const canEdit        = !isCompleted && canOnProject(currentUser, 'site.submit', project, ['site_engineer']);
+  const canReview      = !isCompleted && canOnProject(currentUser, 'site.review', project, ['pm']);
 
   const [form, setForm] = useState({
     length: '', width: '', unit: 'FEET', facingDirection: '',

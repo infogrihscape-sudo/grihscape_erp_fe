@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import { clientApi } from '../services/api.js';
 import { ShimmerTable } from '../components/Shimmer.js';
-import { canWrite } from '../config/permissions.js';
+import { can } from '../config/permissions.js';
+import { csvCell } from '../utils/csv';
 
 interface Props { currentUser: User; }
 
@@ -54,8 +55,10 @@ const statusBadgeClasses: Record<string, string> = {
 export const ProspectRequirementsAdmin: React.FC<Props> = ({ currentUser: _currentUser }) => {
   const { showToast } = useToast();
   const { navigate } = useRouter();
-  const isAdminOrSuperAdmin = _currentUser.role === 'Admin' || _currentUser.role === 'Super Admin';
-  const userCanWrite = canWrite(_currentUser.role);
+  const canAddService    = can(_currentUser, 'prospects.add_service');
+  const canEditProspect  = can(_currentUser, 'prospects.edit');
+  const canApproveDelete = can(_currentUser, 'prospects.delete_approve');
+  const canConfigBudgets = can(_currentUser, 'prospects.budget_config');
 
   const [prospects, setProspects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -168,7 +171,7 @@ export const ProspectRequirementsAdmin: React.FC<Props> = ({ currentUser: _curre
     ];
     const rows = [headers.map(h => `"${h.label}"`).join(',')];
     for (const p of filteredProspects) {
-      rows.push(headers.map(h => `"${String(p[h.key] ?? '').replace(/"/g, '""')}"`).join(','));
+      rows.push(headers.map(h => csvCell(String(p[h.key] ?? ''))).join(','));
     }
     const blob = new Blob(['﻿' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -252,7 +255,7 @@ export const ProspectRequirementsAdmin: React.FC<Props> = ({ currentUser: _curre
   const totalPages = useMemo(() => Math.ceil(filteredProspects.length / ITEMS_PER_PAGE) || 1, [filteredProspects]);
 
   // Admin-only slot: budget management link shown inside the services header
-  const budgetSlot = (
+  const budgetSlot = canConfigBudgets && (
     <button type="button"
       onClick={() => {
         const svc = editTarget?.serviceType?.split(',')[0] || 'ARCHITECTURAL_CONSULTATION';
@@ -275,7 +278,7 @@ export const ProspectRequirementsAdmin: React.FC<Props> = ({ currentUser: _curre
         <button onClick={fetchProspects} className={btnSecondary}>
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
         </button>
-        {userCanWrite && (
+        {canAddService && (
           <button onClick={() => { setLookupPhone(''); setLookupResult(null); setLookupError(null); setShowAddServiceModal(true); }} className={btnSecondary}>
             <UserPlus size={14} /><span>Add New Service</span>
           </button>
@@ -374,7 +377,7 @@ export const ProspectRequirementsAdmin: React.FC<Props> = ({ currentUser: _curre
                       </td>
                       <td >
                         <div className="inline-flex gap-1 justify-center">
-                          {userCanWrite && p.status === 'PENDING_DELETE' && (
+                          {canApproveDelete && p.status === 'PENDING_DELETE' && (
                             <>
                               <button onClick={() => handleApproveStatus(p.id, 'DELETED')} className={`${btnSecondary} text-rose-600 border-rose-100 hover:bg-rose-50`} style={{ padding: '5px 8px' }} title="Approve deletion">
                                 <Check size={11} />
@@ -384,7 +387,7 @@ export const ProspectRequirementsAdmin: React.FC<Props> = ({ currentUser: _curre
                               </button>
                             </>
                           )}
-                          {userCanWrite && p.status === 'DELETED' && (
+                          {canApproveDelete && p.status === 'DELETED' && (
                             <button onClick={() => handleApproveStatus(p.id, 'ACTIVE')} className={`${btnSecondary} text-emerald-600 border-emerald-100 hover:bg-emerald-50`} style={{ padding: '5px 8px' }} title="Restore">
                               <RefreshCw size={11} />
                             </button>
@@ -392,7 +395,7 @@ export const ProspectRequirementsAdmin: React.FC<Props> = ({ currentUser: _curre
                           <button onClick={() => navigate(`/prospects/${p.id}`)} className={btnSecondary} style={{ padding: '5px 8px' }} title="View pipeline">
                             <Eye size={11} />
                           </button>
-                          {userCanWrite && p.status !== 'PENDING_DELETE' && p.status !== 'DELETED' && (
+                          {canEditProspect && p.status !== 'PENDING_DELETE' && p.status !== 'DELETED' && (
                             <button onClick={() => { setEditTarget(p); setShowFormModal(true); }} className={btnSecondary} style={{ padding: '5px 8px' }} title="Edit brief">
                               <Edit2 size={11} />
                             </button>

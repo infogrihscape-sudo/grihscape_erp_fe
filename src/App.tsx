@@ -3,7 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext.js';
 import { RouterProvider, useRouter } from './context/RouterContext.js';
 import { ToastProvider } from './context/ToastContext.js';
 import { ThemeProvider } from './context/ThemeContext.js';
-import { ROLE_ROUTES } from './config/permissions.js';
+import { landingRoute } from './config/permissions.js';
 import { LoadingOverlay } from './components/LoadingOverlay.js';
 
 // Public portfolio site (no auth required, no backend calls)
@@ -61,8 +61,7 @@ const MainApp: React.FC = () => {
     if (isAuthenticated) {
       // Authenticated users: if on portfolio or login → redirect to first allowed CRM page
       if (isPortfolioPath || isLoginPath) {
-        const allowed = (user && ROLE_ROUTES[user.role]) || [];
-        navigate(allowed[0] || '/overview');
+        navigate(landingRoute(user));
       }
       // On a CRM path they don't have access to → AppRouter handles the "Access Restricted" UI
     } else {

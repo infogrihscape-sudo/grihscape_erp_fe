@@ -95,25 +95,25 @@ function fmtCurrency(amount: string | number) {
 
 interface Props {
   projectId: string;
-  role: string;
+  /** Signed-in user's effective permissions (from the backend). */
+  permissions?: Record<string, string>;
   userId?: string;
   assignableUsers?: { id: string; name: string; role: { name: string } }[];
 }
 
 type SubTab = 'tasks' | 'reports' | 'payments';
 
-export default function ConstructionTab({ projectId, role, userId, assignableUsers = [] }: Props) {
+export default function ConstructionTab({ projectId, permissions, userId, assignableUsers = [] }: Props) {
   const { showToast } = useToast();
   const [subTab, setSubTab] = useState<SubTab>('tasks');
 
-  const isPM = role === 'Super Admin' || role === 'Project Manager';
-  const isSE = role === 'Site Engineer' || role === 'Construction Head';
-  const isAdmin = role === 'Super Admin';
-  const canCreateTask = isPM;
-  const canSubmitReport = isSE || isPM;
-  const canCreateSPR = isSE || isPM;
-  const canPMReview = isPM;
-  const canAdminReview = isAdmin;
+  const has = (key: string) => !!permissions && Object.prototype.hasOwnProperty.call(permissions, key);
+  const canCreateTask = has('construction.task_create');
+  const canUpdateStatus = has('construction.task_status');
+  const canSubmitReport = has('construction.report');
+  const canCreateSPR = has('spr.create');
+  const canPMReview = has('spr.review_l1');
+  const canAdminReview = has('spr.review_final');
 
   return (
     <div className="space-y-4">
@@ -139,7 +139,7 @@ export default function ConstructionTab({ projectId, role, userId, assignableUse
         <TasksPanel
           projectId={projectId}
           canCreate={canCreateTask}
-          canUpdateStatus={isSE || isPM}
+          canUpdateStatus={canUpdateStatus}
           assignableUsers={assignableUsers}
           showToast={showToast}
         />

@@ -4,6 +4,11 @@ export interface User {
   email: string;
   name: string;
   role: string;
+  roleId?: string;
+  /** Effective permissions: { key: 'OWN' | 'ASSIGNED' | 'ALL' } — resolved by the backend */
+  permissions?: Record<string, 'OWN' | 'ASSIGNED' | 'ALL'>;
+  /** Office geo-fence to watch, sent by the server (null/absent = not enforced for this user) */
+  geoFence?: { lat: number; lng: number; radiusMeters: number } | null;
   isBlocked: boolean;
   isOnline?: boolean;
   lastLoginAt?: string | null;

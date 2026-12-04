@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { can } from '../config/permissions.js';
 import { createPortal } from 'react-dom';
 import { prospectApi, leadApi } from '../services/api.js';
 import type { User } from '../context/AuthContext.js';
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { clientApi } from '../services/api.js';
 import { ShimmerTable } from '../components/Shimmer.js';
+import { csvCell } from '../utils/csv';
 
 interface Props { currentUser: User; }
 
@@ -47,7 +49,7 @@ const statusBadgeClasses: Record<string, string> = {
   DELETED: 'text-stone-500 font-semibold',
 };
 
-export const ProspectRequirementsSales: React.FC<Props> = (_props) => {
+export const ProspectRequirementsSales: React.FC<Props> = ({ currentUser }) => {
   const { showToast } = useToast();
   const { navigate } = useRouter();
 
@@ -185,7 +187,7 @@ export const ProspectRequirementsSales: React.FC<Props> = (_props) => {
     ];
     const rows = [headers.map(h => `"${h.label}"`).join(',')];
     for (const p of filteredProspects) {
-      rows.push(headers.map(h => `"${String(p[h.key] ?? '').replace(/"/g, '""')}"`).join(','));
+      rows.push(headers.map(h => csvCell(String(p[h.key] ?? ''))).join(','));
     }
     const blob = new Blob(['﻿' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -265,12 +267,16 @@ export const ProspectRequirementsSales: React.FC<Props> = (_props) => {
         <button onClick={fetchProspects} className={btnSecondary}>
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
         </button>
-        <button onClick={() => { setLookupPhone(''); setLookupResult(null); setLookupError(null); setShowAddServiceModal(true); }} className={btnSecondary}>
-          <UserPlus size={14} /><span>Add New Service</span>
-        </button>
-        <button onClick={() => { setPrefillData(null); setFormKey(k => k + 1); setShowFormModal(true); }} className={btnPrimary}>
-          <Plus size={14} /><span>Capture Brief</span>
-        </button>
+        {can(currentUser, 'prospects.add_service') && (
+          <button onClick={() => { setLookupPhone(''); setLookupResult(null); setLookupError(null); setShowAddServiceModal(true); }} className={btnSecondary}>
+            <UserPlus size={14} /><span>Add New Service</span>
+          </button>
+        )}
+        {can(currentUser, 'prospects.create') && (
+          <button onClick={() => { setPrefillData(null); setFormKey(k => k + 1); setShowFormModal(true); }} className={btnPrimary}>
+            <Plus size={14} /><span>Capture Brief</span>
+          </button>
+        )}
       </div>
 
       {success && (
@@ -368,7 +374,7 @@ export const ProspectRequirementsSales: React.FC<Props> = (_props) => {
                           <button onClick={() => navigate(`/prospects/${p.id}`)} className={btnSecondary} style={{ padding: '5px 8px' }} title="View pipeline">
                             <Eye size={11} />
                           </button>
-                          {p.status !== 'PENDING_DELETE' && p.status !== 'DELETED' && (
+                          {can(currentUser, 'prospects.edit') && p.status !== 'PENDING_DELETE' && p.status !== 'DELETED' && (
                             <button
                               onClick={() => setEditingProspect(p)}
                               className={`${btnSecondary} text-amber-700 border-amber-200 hover:bg-amber-50`}
@@ -378,7 +384,7 @@ export const ProspectRequirementsSales: React.FC<Props> = (_props) => {
                               <Edit2 size={11} />
                             </button>
                           )}
-                          {p.status !== 'PENDING_DELETE' && p.status !== 'DELETED' && (
+                          {can(currentUser, 'prospects.delete') && p.status !== 'PENDING_DELETE' && p.status !== 'DELETED' && (
                             <button onClick={() => setShowDeleteModal(p.id)} className={`${btnSecondary} text-rose-600 border-rose-100 hover:bg-rose-50`} style={{ padding: '5px 8px' }} title="Request deletion">
                               <Trash2 size={11} />
                             </button>

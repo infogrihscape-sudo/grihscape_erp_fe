@@ -1,6 +1,6 @@
 import React, { createContext, useState, useEffect, useRef, useContext } from 'react';
-import { authApi, setAccessToken } from '../services/api.js';
-import { GEO_CONFIG, getDistanceMeters } from '../config/geo.js';
+import { authApi, setAccessToken, refreshFileToken, clearFileToken } from '../services/api.js';
+import { getDistanceMeters } from '../config/geo.js';
 import type { User } from '../types/user.js';
 
 export type { User };
@@ -9,7 +9,7 @@ interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  sendOtp: (phone: string) => Promise<{ success: boolean; message: string }>;
+  sendOtp: (phone: string) => Promise<{ success: boolean; message: string; devSkipOtp?: boolean }>;
   verifyOtp: (phone: string, otp: string, latitude?: number, longitude?: number) => Promise<{ success: boolean; message: string }>;
   logout: () => Promise<void>;
 }
@@ -34,11 +34,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const response = await authApi.refresh();
         const token = response.data.accessToken;
         setAccessToken(token);
+        await refreshFileToken();
 
         const meResponse = await authApi.getMe();
         setUser(meResponse.data.user);
         setIsAuthenticated(true);
-        startGeoWatch(logout, meResponse.data.user?.role);
+        startGeoWatch(logout, meResponse.data.user);
       } catch {
         setAccessToken(null);
         setUser(null);
@@ -50,9 +51,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     initializeAuth();
 
-    // Listen to session expiration events from API interceptor — Super Admin is immune
+    // Session ended (refresh failed: logged out elsewhere, blocked, expired) — applies to everyone
     const handleSessionExpired = () => {
-      if (userRef.current?.role === 'Super Admin') return;
+      clearFileToken();
       setUser(null);
       setIsAuthenticated(false);
       setAccessToken(null);
@@ -72,17 +73,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const startGeoWatch = (doLogout: () => Promise<void>, userRole?: string) => {
-    if (!GEO_CONFIG.enabled) return;
-    if (userRole === 'Super Admin') return;
+  const startGeoWatch = (doLogout: () => Promise<void>, who?: User | null) => {
+    const fence = who?.geoFence;
+    if (!fence) return; // server decides: not production, or the user may log in from anywhere
     if (!navigator.geolocation) return;
 
     stopGeoWatch();
     geoWatchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         const { latitude, longitude } = pos.coords;
-        const dist = getDistanceMeters(latitude, longitude, GEO_CONFIG.officeLat, GEO_CONFIG.officeLng);
-        if (dist > GEO_CONFIG.radiusMeters) {
+        const dist = getDistanceMeters(latitude, longitude, fence.lat, fence.lng);
+        if (dist > fence.radiusMeters) {
           doLogout();
         }
       },
@@ -94,7 +95,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const sendOtp = async (phone: string) => {
     try {
       const response = await authApi.sendOtp(phone);
-      return { success: true, message: response.data.message };
+      return { success: true, message: response.data.message, devSkipOtp: response.data.devSkipOtp === true };
     } catch (error: any) {
       throw new Error(error.response?.data?.message || 'Failed to send OTP.');
     }
@@ -106,9 +107,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { accessToken: token, user: userData } = response.data;
 
       setAccessToken(token);
+      await refreshFileToken();
       setUser(userData);
       setIsAuthenticated(true);
-      startGeoWatch(logout, userData?.role);
+      startGeoWatch(logout, userData);
 
       return { success: true, message: 'Logged in successfully.' };
     } catch (error: any) {
@@ -136,6 +138,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // swallow — logout must always clear local state
     } finally {
       setAccessToken(null);
+      clearFileToken();
       setUser(null);
       setIsAuthenticated(false);
     }

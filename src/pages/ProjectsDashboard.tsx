@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { can, canAny } from '../config/permissions.js';
 import { createPortal } from 'react-dom';
 import { projectApi } from '../services/api.js';
 import type { User } from '../context/AuthContext.js';
@@ -21,6 +22,8 @@ interface AssignableUser {
   name: string;
   email: string;
   role: { name: string };
+  /** Team slots this user may fill (from projects.eligible_as.* permissions) */
+  eligibleAs?: string[];
 }
 
 interface ProjectAssignment {
@@ -112,10 +115,10 @@ function AssignModal({ project, assignableUsers, onClose, onAssigned }: AssignMo
   const [notes, setNotes] = useState(project.assignment?.notes ?? '');
   const [submitting, setSubmitting] = useState(false);
 
-  const byRole = (roleName: string) => assignableUsers.filter(u => u.role.name === roleName);
-  const pms        = byRole('Project Manager');
-  const architects = byRole('Project Architect');
-  const juniors    = byRole('Junior Architect');
+  const bySlot = (slot: string) => assignableUsers.filter(u => u.eligibleAs?.includes(slot));
+  const pms        = bySlot('pm');
+  const architects = bySlot('architect');
+  const juniors    = bySlot('jr_architect');
 
   const handleSubmit = async () => {
     if (!pmId || !archId) {
@@ -252,10 +255,10 @@ function OnboardExistingModal({ assignableUsers, onClose, onCreated }: OnboardMo
   const [manualLocality, setManualLocality]           = useState('');
   const [fetchingPincode, setFetchingPincode]         = useState(false);
 
-  const byRole = (roleName: string) => assignableUsers.filter(u => u.role.name === roleName);
-  const pms        = byRole('Project Manager');
-  const architects = byRole('Project Architect');
-  const juniors    = byRole('Junior Architect');
+  const bySlot = (slot: string) => assignableUsers.filter(u => u.eligibleAs?.includes(slot));
+  const pms        = bySlot('pm');
+  const architects = bySlot('architect');
+  const juniors    = bySlot('jr_architect');
 
   const handlePincodeChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const pin = e.target.value.replace(/\D/g, '').slice(0, 6);
@@ -783,9 +786,10 @@ function ProjectRow({ project, isAdmin, onAssign, onClick }: {
 export const ProjectsDashboard: React.FC<Props> = ({ currentUser }) => {
   const { showToast } = useToast();
   const { navigate } = useRouter();
-  const isAdmin      = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isSuperAdmin = currentUser.role === 'Super Admin';
-  const isPM         = currentUser.role === 'Project Manager';
+  const canAssignTeam = can(currentUser, 'projects.assign_team');
+  const canOnboard    = can(currentUser, 'projects.onboard');
+  // Assignable-users list is needed by anyone who can assign the project team or the site team
+  const canSeeAssignable = canAny(currentUser, ['projects.assign_team', 'projects.assign_site_team']);
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -821,12 +825,12 @@ export const ProjectsDashboard: React.FC<Props> = ({ currentUser }) => {
   }, [filterStatus, search, page, showToast]);
 
   const fetchAssignableUsers = useCallback(async () => {
-    if (!isAdmin && !isPM) return;
+    if (!canSeeAssignable) return;
     try {
       const res = await projectApi.getAssignableUsers();
       setAssignableUsers(res.data.users ?? []);
     } catch { /* non-critical */ }
-  }, [isAdmin, isPM]);
+  }, [canSeeAssignable]);
 
   useEffect(() => { fetchProjects(); }, [fetchProjects]);
   useEffect(() => { fetchAssignableUsers(); }, [fetchAssignableUsers]);
@@ -854,7 +858,7 @@ export const ProjectsDashboard: React.FC<Props> = ({ currentUser }) => {
           </div>
           <h1 className="text-base font-bold text-[var(--text-primary)]">Projects</h1>
         </div>
-        {isSuperAdmin && (
+        {canOnboard && (
           <button onClick={() => setShowOnboard(true)} className={`${btnPrimary} ml-auto`}>
             <PlusCircle size={13} />
             Add Existing Project
@@ -911,7 +915,7 @@ export const ProjectsDashboard: React.FC<Props> = ({ currentUser }) => {
       </div>
 
       {/* ── Urgent notice ── */}
-      {(isAdmin || isPM) && pendingCount > 0 && (
+      {canSeeAssignable && pendingCount > 0 && (
         <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800">
           <AlertCircle size={15} className="text-amber-600 shrink-0" />
           <div className="flex-1">
@@ -993,7 +997,7 @@ export const ProjectsDashboard: React.FC<Props> = ({ currentUser }) => {
               <ProjectRow
                 key={p.id}
                 project={p}
-                isAdmin={isSuperAdmin}
+                isAdmin={canAssignTeam}
                 onAssign={() => setAssignTarget(p)}
                 onClick={() => navigate(`/projects/${p.id}`)}
               />

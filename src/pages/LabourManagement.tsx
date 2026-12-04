@@ -12,6 +12,10 @@ import {
 } from 'recharts';
 import { labourApi, projectApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { can, canAny } from '../config/permissions.js';
+import type { User } from '../types/user.js';
+
+type PermUser = Pick<User, 'permissions'> | null | undefined;
 import { ShimmerTable, ShimmerBox } from '../components/Shimmer.js';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
@@ -380,7 +384,7 @@ function LabourDrawer({ open, onClose, projectId, editData, onSaved }: {
 
 // ─── Tab: Labour Register ────────────────────────────────────────────────────
 
-function LabourRegisterTab({ projectId, role, siteName }: { projectId: string; role: string; siteName: string }) {
+function LabourRegisterTab({ projectId, user, siteName }: { projectId: string; user: PermUser; siteName: string }) {
   const [labourers, setLabourers] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -389,8 +393,8 @@ function LabourRegisterTab({ projectId, role, siteName }: { projectId: string; r
   const [editData, setEditData] = useState<any | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
 
-  const canWrite = ['Super Admin', 'Admin', 'Site Engineer'].includes(role);
-  const isAdmin  = ['Super Admin', 'Admin'].includes(role);
+  const canWrite = can(user, 'labour.register_write');
+  const isAdmin  = can(user, 'labour.register_toggle');   // activate/deactivate + show inactive
 
   const load = useCallback(async () => {
     if (!projectId) return;
@@ -507,7 +511,7 @@ interface AttRow {
   hoursDisplay: string; overtime: string; absentReason: string; remarks: string;
 }
 
-function AttendanceTab({ projectId, role }: { projectId: string; role: string }) {
+function AttendanceTab({ projectId, user }: { projectId: string; user: PermUser }) {
   const [date, setDate] = useState(todayStr());
   const [rows, setRows] = useState<AttRow[]>([]);
   const [labourers, setLabourers] = useState<any[]>([]);
@@ -515,7 +519,7 @@ function AttendanceTab({ projectId, role }: { projectId: string; role: string })
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
-  const canWrite = ['Super Admin', 'Admin', 'Site Engineer'].includes(role);
+  const canWrite = can(user, 'labour.attendance_write');
 
   const load = useCallback(async () => {
     if (!projectId) return;
@@ -774,8 +778,10 @@ function AttendanceTab({ projectId, role }: { projectId: string; role: string })
 
 // ─── Tab: Reports ─────────────────────────────────────────────────────────────
 
-function ReportsTab({ projectId, role }: { projectId: string; role: string }) {
-  const [subTab, setSubTab] = useState<'daily' | 'weekly' | 'monthly'>('daily');
+function ReportsTab({ projectId, user }: { projectId: string; user: PermUser }) {
+  const canDailyWeekly = can(user, 'labour.reports');
+  const canMonthly = can(user, 'labour.reports_monthly');
+  const [subTab, setSubTab] = useState<'daily' | 'weekly' | 'monthly'>(canDailyWeekly ? 'daily' : 'monthly');
   const [date, setDate] = useState(todayStr());
   const [weekStart, setWeekStart] = useState(getMonday(new Date()));
   const [year, setYear] = useState(new Date().getFullYear());
@@ -784,7 +790,6 @@ function ReportsTab({ projectId, role }: { projectId: string; role: string }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const canMonthly = !['Site Engineer'].includes(role);
   const today = todayStr();
 
   const loadReport = useCallback(async () => {
@@ -803,8 +808,7 @@ function ReportsTab({ projectId, role }: { projectId: string; role: string }) {
   useEffect(() => { loadReport(); }, [loadReport]);
 
   const SUB_TABS = [
-    { id: 'daily', label: 'Daily' },
-    { id: 'weekly', label: 'Weekly' },
+    ...(canDailyWeekly ? [{ id: 'daily', label: 'Daily' }, { id: 'weekly', label: 'Weekly' }] : []),
     ...(canMonthly ? [{ id: 'monthly', label: 'Monthly' }] : []),
   ] as const;
 
@@ -1395,29 +1399,30 @@ function ChartsTab({ projectId }: { projectId: string }) {
 
 export default function LabourManagement() {
   const { user } = useAuth();
-  const role = user?.role || '';
+
 
   const [projects, setProjects]       = useState<any[]>([]);
   const [selectedProject, setSelected]= useState('');
   const [loadingProjects, setLoadProj]= useState(true);
   const [activeTab, setActiveTab]     = useState<'register' | 'attendance' | 'reports' | 'payout' | 'charts' | 'overview'>('register');
 
-  const isAdmin   = ['Super Admin', 'Admin'].includes(role);
-  const canWrite  = ['Super Admin', 'Admin', 'Site Engineer'].includes(role);
-  const showPayout = canWrite;
+  const isAdmin    = can(user, 'labour.overview');
+  const showPayout = can(user, 'labour.payout');
+  const canRegister = can(user, 'labour.register_view');
+  const canReports  = canAny(user, ['labour.reports', 'labour.reports_monthly']);
 
   // PM sees only reports (monthly)
   const tabs = useMemo(() => {
     const all = [
-      { id: 'register',   label: 'Labour Register', icon: <Users2 size={14} />,          hidden: role === 'Project Manager' },
-      { id: 'attendance', label: 'Attendance',       icon: <UserCheck size={14} />,       hidden: role === 'Project Manager' },
-      { id: 'reports',    label: 'Reports',          icon: <BarChart3 size={14} />,       hidden: false },
-      { id: 'charts',     label: 'Charts',           icon: <PieChartIcon size={14} />,   hidden: role === 'Project Manager' },
+      { id: 'register',   label: 'Labour Register', icon: <Users2 size={14} />,          hidden: !canRegister },
+      { id: 'attendance', label: 'Attendance',       icon: <UserCheck size={14} />,       hidden: !canRegister },
+      { id: 'reports',    label: 'Reports',          icon: <BarChart3 size={14} />,       hidden: !canReports },
+      { id: 'charts',     label: 'Charts',           icon: <PieChartIcon size={14} />,   hidden: !canRegister },
       { id: 'payout',     label: 'Wage Payout',      icon: <Wallet size={14} />,          hidden: !showPayout },
       { id: 'overview',   label: 'Overview',         icon: <TrendingUp size={14} />,      hidden: !isAdmin },
     ] as const;
     return all.filter(t => !t.hidden);
-  }, [role, isAdmin, showPayout]);
+  }, [canRegister, canReports, isAdmin, showPayout]);
 
   useEffect(() => {
     labourApi.getProjects()
@@ -1513,9 +1518,9 @@ export default function LabourManagement() {
           </div>
         )}
 
-        {activeTab === 'register'   && selectedProject && <LabourRegisterTab projectId={selectedProject} role={role} siteName={siteName} />}
-        {activeTab === 'attendance' && selectedProject && <AttendanceTab      projectId={selectedProject} role={role} />}
-        {activeTab === 'reports'    && selectedProject && <ReportsTab         projectId={selectedProject} role={role} />}
+        {activeTab === 'register'   && selectedProject && <LabourRegisterTab projectId={selectedProject} user={user} siteName={siteName} />}
+        {activeTab === 'attendance' && selectedProject && <AttendanceTab      projectId={selectedProject} user={user} />}
+        {activeTab === 'reports'    && selectedProject && <ReportsTab         projectId={selectedProject} user={user} />}
         {activeTab === 'charts'     && selectedProject && <ChartsTab          projectId={selectedProject} />}
         {activeTab === 'payout'     && selectedProject && showPayout && <WagePayoutTab projectId={selectedProject} />}
         {activeTab === 'overview'   && isAdmin && <OverviewTab />}

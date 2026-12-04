@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { canOnProject } from '../../utils/projectAccess.js';
 import { projectApi } from '../../services/api.js';
 import type { User } from '../../context/AuthContext.js';
 import { useToast } from '../../context/ToastContext.js';
@@ -17,10 +18,9 @@ export function OverviewTab({ project, currentUser, onRefresh }: { project: any;
   const [constructionHeads, setConstructionHeads] = useState<any[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
-  const isAdmin     = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isPM        = project.assignment?.projectManager?.id === currentUser.id;
   const isCompleted = project.status === 'COMPLETED';
-  const canAssign   = (isAdmin || isPM) && !isCompleted && project.assignment;
+  // projects.assign_site_team: scope ALL → any project, ASSIGNED → only as this project's PM
+  const canAssign   = canOnProject(currentUser, 'projects.assign_site_team', project, ['pm']) && !isCompleted && project.assignment;
 
   const a = project.assignment;
 
@@ -28,8 +28,8 @@ export function OverviewTab({ project, currentUser, onRefresh }: { project: any;
     if (showAssignModal) {
       projectApi.getAssignableUsers().then(r => {
         const users = r.data.users ?? [];
-        setSiteEngineers(users.filter((u: any) => u.role.name === 'Site Engineer'));
-        setConstructionHeads(users.filter((u: any) => u.role.name === 'Construction Head'));
+        setSiteEngineers(users.filter((u: any) => u.eligibleAs?.includes('site_engineer')));
+        setConstructionHeads(users.filter((u: any) => u.eligibleAs?.includes('construction_head')));
       }).catch(() => {});
       // Pre-fill existing values so re-assignment retains the current person
       setEngineerId(a?.siteEngineer?.id ?? '');

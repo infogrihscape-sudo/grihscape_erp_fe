@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { can } from '../config/permissions.js';
 import { createPortal } from 'react-dom';
 import { useToast } from '../context/ToastContext.js';
 import { leadApi, prospectApi } from '../services/api.js';
@@ -16,6 +17,7 @@ import {
   ClipboardList,
 } from 'lucide-react';
 import { ShimmerTable } from '../components/Shimmer.js';
+import { csvCell } from '../utils/csv';
 
 
 interface Lead {
@@ -138,7 +140,7 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [prospects, setProspects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState(() => localStorage.getItem('leads-search') || '');
+  const [searchTerm, setSearchTerm] = useState(() => sessionStorage.getItem('leads-search') || '');
   const [currentPage, setCurrentPage] = useState(1);
   const [filterPlatform, setFilterPlatform] = useState('ALL');
   const [filterService, setFilterService] = useState('ALL');
@@ -308,9 +310,10 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
 
   useEffect(() => {
     fetchLeads();
-    const savedSearch = localStorage.getItem('leads-search');
+    const savedSearch = sessionStorage.getItem('leads-search');
     if (savedSearch) {
-      localStorage.removeItem('leads-search');
+      sessionStorage.removeItem('leads-search');
+      localStorage.removeItem('leads-search'); // clear values left by older versions
     }
   }, []);
 
@@ -660,15 +663,15 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
     const headers = ['sr.no', 'full_name', 'phone_number', 'city', 'platform', 'services', 'campaign_name', 'adset_name', 'ad_name', 'error_details'];
     const rows = invalidLeads.map(l => [
       l.srNo,
-      `"${l.fullName.replace(/"/g, '""')}"`,
+      csvCell(l.fullName),
       l.phoneNumber,
       l.city || '',
       l.platform,
       `"${l.services.join(', ')}"`,
-      `"${l.campaignName.replace(/"/g, '""')}"`,
-      `"${l.adsetName.replace(/"/g, '""')}"`,
-      `"${l.adName.replace(/"/g, '""')}"`,
-      `"${l.errors.join(' | ').replace(/"/g, '""')}"`
+      csvCell(l.campaignName),
+      csvCell(l.adsetName),
+      csvCell(l.adName),
+      csvCell(l.errors.join(' | '))
     ]);
 
     const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
@@ -838,7 +841,7 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
         </span>
 
         <div className="flex items-center gap-2">
-          {(['Sales & Marketing', 'Admin', 'Super Admin'] as string[]).includes(currentUser.role) && (
+          {can(currentUser, 'leads.create') && (
             <button
               onClick={handleOpenDrawer}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-[12px] font-semibold text-white bg-gradient-to-br from-[#b89047] to-[#8f6d2e] hover:-translate-y-px hover:shadow-md transition-all duration-200 cursor-pointer border-0"
@@ -873,6 +876,7 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
         </button>
 
         <button
+          hidden={!can(currentUser, 'leads.import')}
           onClick={() => setActiveTab('bulk')}
           className={`px-5 py-2.5 text-[13px] font-semibold border-b-2 transition-all cursor-pointer ${
             activeTab === 'bulk'
@@ -1152,7 +1156,7 @@ export const LeadsManagement: React.FC<Props> = ({ currentUser }) => {
                             >
                               <FileText size={11} /> Req Log
                             </button>
-                          ) : (currentUser.role === 'Sales & Marketing' || currentUser.role === 'Super Admin') ? (
+                          ) : can(currentUser, 'prospects.create') ? (
                             <button
                               onClick={() => setConvertingLead(lead)}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold text-white bg-gradient-to-br from-[#b89047] to-[#9e7735] hover:shadow-md hover:-translate-y-px transition-all border-0 cursor-pointer"
