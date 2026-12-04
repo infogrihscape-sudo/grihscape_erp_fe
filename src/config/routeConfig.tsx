@@ -15,7 +15,7 @@ export const VALID_PATHS = [
   '/accounts/inflow', '/accounts/outflow', '/accounts/construction-payments', '/accounts/masters',
 ] as const;
 
-// Accounts sub-routes covered by the __accounts_payments__ group key in ROLE_ROUTES
+// Accounts sub-routes covered by the __accounts_payments__ group key in ROUTE_PERMISSIONS
 export const ACCOUNTS_PAYMENT_ROUTES = new Set(['/accounts/inflow', '/accounts/outflow', '/accounts/construction-payments']);
 
 // Route path → active sidebar tab (/roles and /logs are under the users tab)

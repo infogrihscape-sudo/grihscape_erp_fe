@@ -7,7 +7,7 @@ import { ShimmerTable } from '../components/Shimmer.js';
 import { ChevronLeft, AlertTriangle, Lock } from 'lucide-react';
 import {
   STATUS_BADGE, type TabId, TABS, STATUS_ORDER, TAB_MIN_STATUS,
-  TAB_VISIBLE_ROLES, btnSecondary,
+  isTabVisible, btnSecondary,
 } from './project-detail-tabs/shared.js';
 import { OverviewTab }      from './project-detail-tabs/OverviewTab.js';
 import { SiteTab }          from './project-detail-tabs/SiteTab.js';
@@ -40,12 +40,12 @@ export const ProjectDetail: React.FC<Props> = ({ currentUser, projectId }) => {
 
   useEffect(() => { fetchProject(); }, [fetchProject]);
 
-  // Reset to overview if current tab is not visible for this role
+  // Reset to overview if current tab is not visible for this user
   useEffect(() => {
-    if (!TAB_VISIBLE_ROLES[activeTab]?.includes(currentUser.role)) {
+    if (!isTabVisible(activeTab, currentUser, project)) {
       setActiveTab('overview');
     }
-  }, [activeTab, currentUser.role]);
+  }, [activeTab, currentUser, project]);
 
   if (loading) return (
     <div className="flex flex-col gap-3 p-4 h-full">
@@ -76,11 +76,11 @@ export const ProjectDetail: React.FC<Props> = ({ currentUser, projectId }) => {
         </span>
       </div>
 
-      {/* Tabs — filtered by role then by project status */}
+      {/* Tabs — filtered by permission then by project status */}
       <div className="flex border-b border-[var(--border)] overflow-x-auto shrink-0 -mb-px">
         {(() => {
           const statusIdx = STATUS_ORDER.indexOf(project.status as typeof STATUS_ORDER[number]);
-          const visibleTabs = TABS.filter(t => TAB_VISIBLE_ROLES[t.id].includes(currentUser.role));
+          const visibleTabs = TABS.filter(t => isTabVisible(t.id, currentUser, project));
           return visibleTabs.map(t => {
             const minIdx   = STATUS_ORDER.indexOf(TAB_MIN_STATUS[t.id] as typeof STATUS_ORDER[number]);
             const isLocked = statusIdx < minIdx;
@@ -119,7 +119,7 @@ export const ProjectDetail: React.FC<Props> = ({ currentUser, projectId }) => {
           <div className="p-4 md:p-6">
             <ConstructionTab
               projectId={project.id}
-              role={currentUser.role}
+              permissions={currentUser.permissions}
               userId={currentUser.id}
               assignableUsers={[
                 ...(project.assignment?.siteEngineer     ? [{ ...project.assignment.siteEngineer,     role: { name: 'Site Engineer'     } }] : []),

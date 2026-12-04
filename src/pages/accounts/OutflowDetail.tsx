@@ -4,7 +4,7 @@ import { outflowApi, type OutflowExpense } from '../../services/accounts.api.js'
 import type { User } from '../../context/AuthContext.js';
 import { useRouter } from '../../context/RouterContext.js';
 import { useToast } from '../../context/ToastContext.js';
-import { canWrite } from '../../config/permissions.js';
+import { can, canAll } from '../../config/permissions.js';
 import { OutflowForm } from './OutflowForm.js';
 import { fileUrl } from '../../services/api.js';
 import { printOutflowBill } from '../../utils/printBill.js';
@@ -49,11 +49,12 @@ export const OutflowDetail: React.FC<Props> = ({ currentUser, expenseId }) => {
   if (loading) return <div className="p-4 max-w-2xl"><ShimmerDetailCard rows={8} /></div>;
   if (!expense) return null;
 
-  const isSuperAdmin = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isOwner = expense.createdById === (currentUser as any).userId;
-  const canEdit = canWrite(currentUser.role) && (expense.status === 'DRAFT' || expense.status === 'REJECTED');
-  const canSubmit = canWrite(currentUser.role) && (expense.status === 'DRAFT' || expense.status === 'REJECTED') && (isOwner || isSuperAdmin);
-  const canApprove = isSuperAdmin && expense.status === 'SUBMITTED';
+  const isOwner = expense.createdById === currentUser.id;
+  const isEditable = expense.status === 'DRAFT' || expense.status === 'REJECTED';
+  const canEdit = can(currentUser, 'outflow.create') && isEditable;
+  // outflow.submit scope ALL → submit anyone's; OWN → only records you created
+  const canSubmit = can(currentUser, 'outflow.submit') && isEditable && (isOwner || canAll(currentUser, 'outflow.submit'));
+  const canApprove = can(currentUser, 'outflow.approve') && expense.status === 'SUBMITTED';
 
   return (
     <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-5 max-w-3xl mx-auto w-full">

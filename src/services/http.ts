@@ -37,7 +37,7 @@ export const api = axios.create({
 });
 
 let accessToken: string | null = null;
-let refreshSubscribers: ((token: string) => void)[] = [];
+let refreshSubscribers: ((token: string | null) => void)[] = [];
 let isRefreshing = false;
 
 export const setAccessToken = (token: string | null) => { accessToken = token; };
@@ -62,8 +62,9 @@ api.interceptors.request.use(
   }
 );
 
-const subscribeTokenRefresh = (cb: (token: string) => void) => { refreshSubscribers.push(cb); };
-const onRefreshed = (token: string) => { refreshSubscribers.map(cb => cb(token)); refreshSubscribers = []; };
+const subscribeTokenRefresh = (cb: (token: string | null) => void) => { refreshSubscribers.push(cb); };
+/** Wakes every request that waited for the refresh; null means the refresh failed and they must fail too. */
+const onRefreshed = (token: string | null) => { refreshSubscribers.forEach(cb => cb(token)); refreshSubscribers = []; };
 
 api.interceptors.response.use(
   (response: any) => {
@@ -85,9 +86,11 @@ api.interceptors.response.use(
 
     if (error.response?.status === 401 && !originalRequest._retry) {
       if (isRefreshing) {
-        return new Promise((resolve) => {
+        return new Promise((resolve, reject) => {
           subscribeTokenRefresh((token) => {
+            if (!token) { stopProgress(isMutation); reject(error); return; }
             originalRequest.headers.Authorization = `Bearer ${token}`;
+            stopProgress(isMutation);
             resolve(api(originalRequest));
           });
         });
@@ -112,6 +115,7 @@ api.interceptors.response.use(
       } catch (refreshError) {
         isRefreshing = false;
         setAccessToken(null);
+        onRefreshed(null);
         stopProgress(isMutation);
         window.dispatchEvent(new Event('auth-session-expired'));
         return Promise.reject(refreshError);
@@ -127,9 +131,35 @@ export const BACKEND_BASE: string =
   import.meta.env.VITE_BACKEND_BASE ||
   (import.meta.env.VITE_API_URL ? String(import.meta.env.VITE_API_URL).replace(/\/api\/?$/, '') : '');
 
+// ── File links ────────────────────────────────────────────────────────────────
+// <img src> / <a href> can't send headers, so file URLs carry a short-lived, read-only
+// file token (?ft=). The API access token is never put in a URL (no leaks via history,
+// logs or Referer).
+let fileToken: string | null = null;
+let fileTokenTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Fetches a fresh file token and schedules the next renewal. Call after login / session restore. */
+export const refreshFileToken = async (): Promise<void> => {
+  if (fileTokenTimer) clearTimeout(fileTokenTimer);
+  try {
+    const { data } = await api.get('/upload/file-token');
+    fileToken = data.token;
+    const ttlMs = Math.max(60, Number(data.expiresIn) || 7200) * 1000;
+    fileTokenTimer = setTimeout(() => { void refreshFileToken(); }, ttlMs * 0.75);
+  } catch {
+    fileToken = null;
+  }
+};
+
+export const clearFileToken = () => {
+  fileToken = null;
+  if (fileTokenTimer) clearTimeout(fileTokenTimer);
+  fileTokenTimer = null;
+};
+
 export const fileUrl = (path: string): string => {
   const sep = path.includes('?') ? '&' : '?';
-  return accessToken
-    ? `${BACKEND_BASE}${path}${sep}token=${accessToken}`
+  return fileToken
+    ? `${BACKEND_BASE}${path}${sep}ft=${encodeURIComponent(fileToken)}`
     : `${BACKEND_BASE}${path}`;
 };

@@ -1,4 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { can, canAny } from '../config/permissions.js';
+
+/** Any of these shows the Sales Actions panel; each button inside checks its own permission. */
+const SALES_WORKFLOW_KEYS = ['prospects.followup', 'prospects.site_details', 'prospects.meeting', 'prospects.proposal', 'prospects.stage', 'prospects.payment_record', 'contracts.create', 'contracts.upload'];
 import { createPortal } from 'react-dom';
 import { prospectApi, contractApi, fileUrl, BACKEND_BASE } from '../services/api.js';
 import type { User } from '../context/AuthContext.js';
@@ -1134,7 +1138,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
             </div>
 
             {/* Sales actions panel */}
-            {(currentUser.role === 'Sales & Marketing' || currentUser.role === 'Super Admin') && (
+            {canAny(currentUser, SALES_WORKFLOW_KEYS) && (
               <div className="bg-stone-50/40 border border-stone-200/80 p-3 sm:p-5 rounded-xl sm:rounded-2xl space-y-3 shrink-0">
                 <h4 className="text-[12px] font-bold text-[#9e7735] uppercase tracking-wide border-b border-stone-200/50 pb-1.5 mb-2">
                   Sales Actions
@@ -1147,7 +1151,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
 
                 {/* ── Core action buttons ── */}
                 <div className="grid grid-cols-2 gap-2">
-                  <button
+                  <button hidden={!can(currentUser, 'prospects.followup')}
                     type="button"
                     onClick={() => { setActivityType('meeting'); setActivitySubtype('offline'); setFollowUpNotes(''); setContractFileUrl(null); setShowLogFollowUpModal(true); }}
                     className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-[10.5px] font-bold text-stone-750 bg-white border border-stone-200 hover:bg-stone-50 transition-colors cursor-pointer"
@@ -1157,7 +1161,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
 
                   {/* Request Site Details — once only (hidden after SITE_DETAILS_REQUESTED or later) */}
                   {stageRank(prospect.workflowStage) < stageRank('SITE_DETAILS_REQUESTED') && (
-                    <button
+                    <button hidden={!can(currentUser, 'prospects.site_details')}
                       type="button"
                       disabled={isWon}
                       onClick={() => {
@@ -1173,7 +1177,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
 
                   {/* Upload Site Details — shown only while site location missing */}
                   {isSiteDetailsMissing && (
-                    <button
+                    <button hidden={!can(currentUser, 'prospects.site_details')}
                       type="button"
                       disabled={isWon}
                       onClick={() => { setSiteGoogleMapsLinkInput(''); setShowUploadSiteDetailsModal(true); }}
@@ -1183,7 +1187,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
                     </button>
                   )}
 
-                  <button
+                  <button hidden={!can(currentUser, 'prospects.meeting')}
                     type="button"
                     disabled={isWon}
                     onClick={() => { setMeetingType('ONLINE'); setMeetingDate(''); setMeetingNotes(''); setMeetingLink(''); setShowMeetingInviteModal(true); }}
@@ -1194,7 +1198,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
 
                   {/* Send / Resend Proposal — disabled after PROPOSAL_AGREED */}
                   {stageRank(prospect.workflowStage) < stageRank('PROPOSAL_AGREED') && (
-                    <button
+                    <button hidden={!can(currentUser, 'prospects.proposal')}
                       type="button"
                       disabled={isWon || isSiteDetailsMissing}
                       onClick={() => {
@@ -1217,22 +1221,22 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
                   <div className="space-y-1.5 border-t border-stone-200/50 pt-2">
                     <span className="text-[9px] font-bold uppercase tracking-wide text-stone-500">Update Proposal Response</span>
                     <div className="grid grid-cols-3 gap-1.5">
-                      <button type="button" onClick={() => handleUpdateStage('PROPOSAL_ACCEPTED', 'Client accepted the proposal terms.')}
+                      <button hidden={!can(currentUser, 'prospects.stage')} type="button" onClick={() => handleUpdateStage('PROPOSAL_ACCEPTED', 'Client accepted the proposal terms.')}
                         className={`py-1.5 rounded-lg text-[9px] font-bold border-0 cursor-pointer text-center transition-colors ${prospect.workflowStage === 'PROPOSAL_ACCEPTED' ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-400' : 'text-white bg-emerald-600 hover:bg-emerald-700'}`}>
                         Accepted
                       </button>
-                      <button type="button" onClick={() => handleUpdateStage('PROPOSAL_REJECTED', 'Client rejected the proposal.')}
+                      <button hidden={!can(currentUser, 'prospects.stage')} type="button" onClick={() => handleUpdateStage('PROPOSAL_REJECTED', 'Client rejected the proposal.')}
                         className="py-1.5 rounded-lg text-[9px] font-bold text-white bg-rose-600 hover:bg-rose-700 transition-colors border-0 cursor-pointer text-center">
                         Rejected
                       </button>
-                      <button type="button" onClick={() => handleUpdateStage('PROPOSAL_IN_PROGRESS', 'Proposal status set to In Progress.')}
+                      <button hidden={!can(currentUser, 'prospects.stage')} type="button" onClick={() => handleUpdateStage('PROPOSAL_IN_PROGRESS', 'Proposal status set to In Progress.')}
                         className="py-1.5 rounded-lg text-[9px] font-bold text-white bg-amber-600 hover:bg-amber-700 transition-colors border-0 cursor-pointer text-center">
                         In Progress
                       </button>
                     </div>
                     {/* Mark as Agreed — locked once AGREED */}
                     {prospect.workflowStage === 'PROPOSAL_ACCEPTED' && (
-                      <button type="button" onClick={() => handleUpdateStage('PROPOSAL_AGREED', 'Client formally agreed to proposal terms.')}
+                      <button hidden={!can(currentUser, 'prospects.stage')} type="button" onClick={() => handleUpdateStage('PROPOSAL_AGREED', 'Client formally agreed to proposal terms.')}
                         className="w-full inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-bold text-white bg-emerald-700 hover:bg-emerald-800 transition-colors cursor-pointer border-0 mt-1">
                         <BadgeCheck size={12} /> Mark as Agreed (Locks Proposal)
                       </button>
@@ -1251,7 +1255,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
 
                       {/* Step 1: Create contract */}
                       {!contract && (
-                        <button type="button" disabled={submittingContract} onClick={handleCreateContract}
+                        <button hidden={!can(currentUser, 'contracts.create')} type="button" disabled={submittingContract} onClick={handleCreateContract}
                           className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-[10.5px] font-bold text-white bg-gradient-to-br from-[#b89047] to-[#9e7735] hover:-translate-y-px transition-all cursor-pointer border-0 disabled:opacity-50">
                           {submittingContract ? <RefreshCw size={12} className="animate-spin" /> : <FilePlus size={12} />}
                           Create Contract
@@ -1294,7 +1298,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
 
                       {/* Record Initial Payment */}
                       {stageRank(prospect.workflowStage) >= stageRank('SIGNED_CONTRACT_UPLOADED') && stageRank(prospect.workflowStage) < stageRank('INITIAL_PAYMENT_RECEIVED') && (
-                        <button type="button" onClick={() => setShowInitialPaymentModal(true)}
+                        <button hidden={!can(currentUser, 'prospects.payment_record')} type="button" onClick={() => setShowInitialPaymentModal(true)}
                           className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-[10.5px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors cursor-pointer border-0">
                           <DollarSign size={12} /> Record Initial Payment
                         </button>
@@ -1317,7 +1321,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
                 {/* ── Mark Lost ── */}
                 {!isWon && prospect.workflowStage !== 'LOST' && (
                   <div className="border-t border-stone-200/50 pt-2">
-                    <button
+                    <button hidden={!can(currentUser, 'prospects.stage')}
                       type="button"
                       onClick={() => { const r = prompt('Enter reason for marking as lost:'); if (r?.trim()) handleUpdateStage('LOST', `Client lost. Reason: ${r}`); }}
                       className="w-full inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-bold text-stone-500 bg-stone-100 hover:bg-stone-200 transition-colors cursor-pointer border-0"
@@ -1330,7 +1334,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
             )}
 
             {/* Admin / Accounts Actions panel */}
-            {(currentUser.role === 'Admin' || currentUser.role === 'Super Admin' || currentUser.role === 'Accounts') && stageRank(prospect.workflowStage) >= stageRank('CONTRACT_CREATED') && !isWon && (() => {
+            {canAny(currentUser, ['contracts.approve', 'contracts.send', 'prospects.payment_verify']) && stageRank(prospect.workflowStage) >= stageRank('CONTRACT_CREATED') && !isWon && (() => {
               const contract = prospect?.contracts?.[0];
               return (
                 <div className="bg-blue-50/40 border border-blue-200/80 p-3 sm:p-5 rounded-xl sm:rounded-2xl space-y-2.5 shrink-0">
@@ -1339,7 +1343,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
                   </h4>
 
                   {/* Approve contract — Super Admin and Admin */}
-                  {(currentUser.role === 'Super Admin' || currentUser.role === 'Admin') && contract && contract.status === 'PENDING' && contract.draftPdfUrl && (
+                  {can(currentUser, 'contracts.approve') && contract && contract.status === 'PENDING' && contract.draftPdfUrl && (
                     <button type="button" onClick={handleApproveContract}
                       className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-[10.5px] font-bold text-white bg-blue-600 hover:bg-blue-700 transition-colors cursor-pointer border-0">
                       <BadgeCheck size={12} /> Approve Contract
@@ -1353,7 +1357,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
                   )}
 
                   {/* Send contract email — Super Admin and Admin; once only; locked after payment */}
-                  {(currentUser.role === 'Super Admin' || currentUser.role === 'Admin') && contract?.status === 'APPROVED' && stageRank(prospect.workflowStage) < stageRank('CONTRACT_EMAILED') && stageRank(prospect.workflowStage) < stageRank('INITIAL_PAYMENT_RECEIVED') && (
+                  {can(currentUser, 'contracts.send') && contract?.status === 'APPROVED' && stageRank(prospect.workflowStage) < stageRank('CONTRACT_EMAILED') && stageRank(prospect.workflowStage) < stageRank('INITIAL_PAYMENT_RECEIVED') && (
                     <button type="button" disabled={submittingContract || !prospect.email} onClick={handleSendContractEmail}
                       className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-[10.5px] font-bold text-white bg-violet-600 hover:bg-violet-700 transition-colors cursor-pointer border-0 disabled:opacity-50"
                       title={!prospect.email ? 'Client has no email.' : 'Send approved contract to client'}>
@@ -1368,7 +1372,7 @@ export const ProspectWorkflowDetail: React.FC<Props> = ({ currentUser, prospectI
                   )}
 
                   {/* Verify by accounts → WON — Super Admin, Admin and Accounts */}
-                  {(currentUser.role === 'Super Admin' || currentUser.role === 'Admin' || currentUser.role === 'Accounts') && stageRank(prospect.workflowStage) >= stageRank('INITIAL_PAYMENT_RECEIVED') && (
+                  {can(currentUser, 'prospects.payment_verify') && stageRank(prospect.workflowStage) >= stageRank('INITIAL_PAYMENT_RECEIVED') && (
                     <div className="space-y-2 border border-emerald-200 rounded-xl p-3 bg-emerald-50/50">
                       <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-800">Payment Verification</p>
                       {prospect.initialPaymentAmount ? (

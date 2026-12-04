@@ -4,7 +4,7 @@ import { outflowApi, accountsMasterApi, type OutflowExpense, type ExpenseCategor
 import type { User } from '../../context/AuthContext.js';
 import { useRouter } from '../../context/RouterContext.js';
 import { useToast } from '../../context/ToastContext.js';
-import { canWrite } from '../../config/permissions.js';
+import { can } from '../../config/permissions.js';
 import { fileUrl } from '../../services/api.js';
 import { OutflowForm } from './OutflowForm.js';
 import { ShimmerTable } from '../../components/Shimmer.js';
@@ -74,7 +74,7 @@ export const OutflowList: React.FC<Props> = ({ currentUser }) => {
 
   useEffect(() => { load(); }, [load]);
 
-  const canAct = canWrite(currentUser.role);
+  const canAct = can(currentUser, 'outflow.create');
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden p-4 gap-4">

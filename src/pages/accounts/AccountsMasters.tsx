@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { can } from '../../config/permissions.js';
 import { Plus, ToggleLeft, ToggleRight, Edit2, Search, Filter } from 'lucide-react';
 import { accountsMasterApi, type PurposeMaster, type ExpenseCategoryMaster, type DrawingMaster } from '../../services/accounts.api.js';
 import { api } from '../../services/api.js';
@@ -56,7 +57,8 @@ export const AccountsMasters: React.FC<Props> = ({ currentUser }) => {
   const [editCustomCategory, setEditCustomCategory] = useState('');
   const [updatingItem, setUpdatingItem] = useState(false);
 
-  const canManage = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
+  const canManage = can(currentUser, 'masters.manage');
+  const canCreate = can(currentUser, 'masters.create');
 
   const loadAll = async () => {
     try {
@@ -327,7 +329,7 @@ export const AccountsMasters: React.FC<Props> = ({ currentUser }) => {
             </div>
 
             {/* Creation Row */}
-            {canManage && (
+            {canCreate && (
               <div className="flex gap-3 px-5 py-3 border-b border-[var(--border)] bg-[var(--bg)]/40 shrink-0">
                 <input
                   value={newPurpose.name}
@@ -422,7 +424,7 @@ export const AccountsMasters: React.FC<Props> = ({ currentUser }) => {
             </div>
 
             {/* Creation Row */}
-            {canManage && (
+            {canCreate && (
               <div className="flex gap-3 px-5 py-3 border-b border-[var(--border)] bg-[var(--bg)]/40 shrink-0">
                 <input
                   value={newCategory}
@@ -492,7 +494,7 @@ export const AccountsMasters: React.FC<Props> = ({ currentUser }) => {
             </div>
 
             {/* Creation Panel */}
-            {canManage && (
+            {canCreate && (
               <div className="flex flex-col gap-3 px-5 py-3 border-b border-[var(--border)] bg-[var(--bg)]/40 shrink-0">
                 <div className="flex flex-wrap gap-4 items-center w-full">
                   <input

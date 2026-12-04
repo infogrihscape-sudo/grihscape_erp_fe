@@ -1,4 +1,6 @@
 import React from 'react';
+import { can } from '../../config/permissions.js';
+import type { User } from '../../types/user.js';
 import { createPortal } from 'react-dom';
 import {
   Building2, MapPin, CalendarDays, ClipboardCheck, Upload, FileText, Send,
@@ -68,18 +70,26 @@ export const TAB_MIN_STATUS: Record<TabId, string> = {
   'issued-drawings':  'DESIGN_IN_PROGRESS',
 };
 
-// Which roles can see each tab (hidden entirely if role not listed)
-export const TAB_VISIBLE_ROLES: Record<TabId, string[]> = {
-  overview:          ['Super Admin', 'Admin', 'Project Manager', 'Project Architect', 'Junior Architect', 'Site Engineer'],
-  site:              ['Super Admin', 'Admin', 'Project Manager', 'Site Engineer'],
-  'cdrf-meetings':   ['Super Admin', 'Admin', 'Project Manager', 'Project Architect', 'Junior Architect'],
-  'cdrf-form':       ['Super Admin', 'Admin', 'Project Manager', 'Project Architect', 'Junior Architect'],
-  design:            ['Super Admin', 'Admin', 'Project Manager', 'Project Architect', 'Junior Architect'],
-  pipeline:          ['Super Admin', 'Admin', 'Project Manager', 'Project Architect', 'Junior Architect'],
-  transmittals:      ['Super Admin', 'Admin', 'Project Manager', 'Project Architect', 'Junior Architect'],
-  construction:      ['Super Admin', 'Admin', 'Project Manager', 'Site Engineer', 'Construction Head'],
-  'issued-drawings': ['Site Engineer'],
+// Permission that shows each tab (hidden entirely without it). Editable per role on the Roles screen.
+export const TAB_PERMISSION: Record<TabId, string> = {
+  overview:          'projects.overview',
+  site:              'site.view',
+  'cdrf-meetings':   'cdrf.view',
+  'cdrf-form':       'cdrf.view',
+  design:            'design.view',
+  pipeline:          'pipeline.view',
+  transmittals:      'transmittals.view',
+  construction:      'construction.view',
+  'issued-drawings': 'issued.view',
 };
+
+/** Whether a tab is shown to this user on this project. */
+export function isTabVisible(tab: TabId, user: Pick<User, 'id' | 'permissions'>, project?: { assignment?: { siteEngineer?: { id?: string } | null } | null }): boolean {
+  if (!can(user, TAB_PERMISSION[tab])) return false;
+  // Issued Drawings lists drawings sent to the project's Site Engineer — only meaningful for that person
+  if (tab === 'issued-drawings') return project?.assignment?.siteEngineer?.id === user.id;
+  return true;
+}
 
 export const PROJECT_PIPELINE = [
   { key: 'PENDING_ASSIGNMENT',       label: 'Pending',        icon: <Clock size={11} /> },

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
+import { can } from '../config/permissions.js';
 import { useRouter } from '../context/RouterContext.js';
 import { userApi, prospectApi, leadApi, projectApi } from '../services/api.js';
 import { accountsDashboardApi } from '../services/accounts.api.js';
@@ -87,12 +88,14 @@ function ProjectRoleDashboard({ user, projects, kpis, navigate }: {
   kpis: { total: number; pending: number; active: number; siteCheck: number; cdrf: number; design: number; done: number };
   navigate: (path: string) => void;
 }) {
-  const roleCtx = {
-    'Project Manager':   { sub: 'Your project portfolio', stages: ['PENDING_ASSIGNMENT','ASSIGNED','SITE_VERIFICATION','CDRF_PENDING','DESIGN_REVIEW','COMPLETED'] },
-    'Project Architect': { sub: 'Your architecture assignments', stages: ['ASSIGNED','CDRF_PENDING','DESIGN_REVIEW','COMPLETED'] },
-    'Junior Architect':  { sub: 'Your design assignments', stages: ['ASSIGNED','DESIGN_REVIEW','COMPLETED'] },
-    'Site Engineer':     { sub: 'Your site verification work', stages: ['ASSIGNED','SITE_VERIFICATION','COMPLETED'] },
-  }[user.role] ?? { sub: 'Project overview', stages: ['ASSIGNED','COMPLETED'] };
+  // Chosen by which project team slot the user can fill (a permission), not by role name,
+  // so custom roles get the right dashboard too.
+  const roleCtx =
+    can(user, 'projects.eligible_as.pm')            ? { sub: 'Your project portfolio', stages: ['PENDING_ASSIGNMENT','ASSIGNED','SITE_VERIFICATION','CDRF_PENDING','DESIGN_REVIEW','COMPLETED'] } :
+    can(user, 'projects.eligible_as.architect')     ? { sub: 'Your architecture assignments', stages: ['ASSIGNED','CDRF_PENDING','DESIGN_REVIEW','COMPLETED'] } :
+    can(user, 'projects.eligible_as.jr_architect')  ? { sub: 'Your design assignments', stages: ['ASSIGNED','DESIGN_REVIEW','COMPLETED'] } :
+    can(user, 'projects.eligible_as.site_engineer') ? { sub: 'Your site verification work', stages: ['ASSIGNED','SITE_VERIFICATION','COMPLETED'] } :
+    { sub: 'Project overview', stages: ['ASSIGNED','COMPLETED'] };
 
   const visibleStages = PROJECT_STAGE_CONFIG.filter(s => roleCtx.stages.includes(s.key));
 
@@ -400,29 +403,34 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
   const [dataLoading, setDataLoading] = useState(true);
   const [latency, setLatency] = useState(12);
 
-  const isProjectRole  = ['Project Manager', 'Project Architect', 'Junior Architect', 'Site Engineer'].includes(user.role);
-  const isAccountsRole = user.role === 'Accounts';
+  // Which dashboard to show is driven by dashboard.* permissions (editable per role)
+  const hasAdminTab    = can(user, 'dashboard.admin_tab');
+  const hasSalesView   = can(user, 'dashboard.sales_insights');
+  const isProjectRole  = can(user, 'dashboard.project_stats') && !hasAdminTab && !hasSalesView;
+  const isAccountsRole = can(user, 'dashboard.accounts_stats') && !hasAdminTab && !hasSalesView && !isProjectRole;
+  /** Sales person's own view (personal/team toggle) — sales insights without the admin tab */
+  const isSalesPerson  = hasSalesView && !hasAdminTab;
 
   const fetchDashboardData = async () => {
     if (!user) return;
     setDataLoading(true);
     const startTime = Date.now();
     try {
-      const isAdmin = user.role === 'Super Admin' || user.role === 'Admin';
-      const isSuperAdmin = user.role === 'Super Admin';
-      const hasProjectAccess  = isAdmin || isProjectRole;
-      const hasAccountsAccess = isAdmin || isAccountsRole;
+      const canUsers = can(user, 'users.view');
+      const canLogs  = can(user, 'audit.view');
+      const hasProjectAccess  = can(user, 'dashboard.project_stats');
+      const hasAccountsAccess = can(user, 'dashboard.accounts_stats');
 
       const promises: Promise<any>[] = [
         leadApi.getLeads().catch(() => ({ data: { leads: [] } })),
         prospectApi.getProspects().catch(() => ({ data: { prospects: [] } })),
       ];
 
-      if (isAdmin) {
+      if (canUsers) {
         promises.push(userApi.getUsers().catch(() => ({ data: { users: [] } })));
         promises.push(userApi.getRoles().catch(() => ({ data: { roles: [] } })));
       }
-      if (isAdmin) {
+      if (canLogs) {
         promises.push(userApi.getLogs().catch(() => ({ data: { logs: [] } })));
       }
       if (hasProjectAccess) {
@@ -438,12 +446,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
       setAllProspects(results[1]?.data?.prospects || []);
 
       let index = 2;
-      if (isAdmin) {
+      if (canUsers) {
         setAllUsers(results[index]?.data?.users || []);
         setAllRoles(results[index + 1]?.data?.roles || []);
         index += 2;
       }
-      if (isAdmin) {
+      if (canLogs) {
         setAllLogs(results[index]?.data?.logs || []);
         index++;
       }
@@ -508,18 +516,18 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
 
   // Role based filtering (Sales reps can toggle their own telemetry)
   const displayLeads = useMemo(() => {
-    if (user?.role === 'Sales & Marketing' && isPersonalView) {
+    if (isSalesPerson && isPersonalView) {
       return timeFilteredLeads.filter(l => l.createdById === user?.id);
     }
     return timeFilteredLeads;
-  }, [timeFilteredLeads, user, isPersonalView]);
+  }, [timeFilteredLeads, user, isPersonalView, isSalesPerson]);
 
   const displayProspects = useMemo(() => {
-    if (user?.role === 'Sales & Marketing' && isPersonalView) {
+    if (isSalesPerson && isPersonalView) {
       return timeFilteredProspects.filter(p => p.createdBy === user?.id);
     }
     return timeFilteredProspects;
-  }, [timeFilteredProspects, user, isPersonalView]);
+  }, [timeFilteredProspects, user, isPersonalView, isSalesPerson]);
 
   // Core KPI Calculations
   const kpis = useMemo(() => {
@@ -651,9 +659,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
 
   // Sales rep leaderboard
   const repsLeaderboard = useMemo(() => {
-    if (user?.role !== 'Super Admin' && user?.role !== 'Admin') return [];
+    if (!hasAdminTab) return [];
     
-    const salesUsers = allUsers.filter(u => u.role === 'Sales & Marketing');
+    // Sales reps = users who can capture leads (flag computed by the backend from permissions)
+    const salesUsers = allUsers.filter(u => u.salesRep);
     return salesUsers.map(rep => {
       const repProspects = allProspects.filter(p => p.createdBy === rep.id && p.status !== 'DELETED' && !p.isDeleted);
       const repLeads = allLeads.filter(l => l.createdById === rep.id);
@@ -678,7 +687,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
         conversionRate: repConversion
       };
     }).sort((a, b) => b.pipelineValue - a.pipelineValue);
-  }, [allUsers, allProspects, allLeads, user]);
+  }, [allUsers, allProspects, allLeads, user, hasAdminTab]);
 
   // Platform Ingestion Quality
   const platformAnalytics = useMemo(() => {
@@ -719,7 +728,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
         .map(p => (p.mobileNo ?? '').replace(/[^0-9]/g, '').slice(-10))
     );
 
-    const targetLeads = user?.role === 'Sales & Marketing' && isPersonalView
+    const targetLeads = isSalesPerson && isPersonalView
       ? allLeads.filter(l => l.createdById === user?.id)
       : allLeads;
 
@@ -727,7 +736,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
       const cleanPhone = (l.phoneNumber ?? '').replace(/[^0-9]/g, '').slice(-10);
       return !prospectPhones.has(cleanPhone);
     }).slice(0, 5);
-  }, [allLeads, allProspects, user, isPersonalView]);
+  }, [allLeads, allProspects, user, isPersonalView, isSalesPerson]);
 
   // Top geographical states
   const statesRanked = useMemo(() => {
@@ -767,12 +776,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
 
   const handleConvertAction = (phone: string) => {
     const cleanPhone = phone.replace(/^\+91/, '').replace(/[^0-9]/g, '').slice(-10);
-    localStorage.setItem('leads-search', cleanPhone);
+    sessionStorage.setItem('leads-search', cleanPhone);
     navigate('/leads');
   };
 
-  const showAdminTab = user.role === 'Super Admin' || user.role === 'Admin';
-  const isAdmin      = user.role === 'Super Admin' || user.role === 'Admin';
+  const showAdminTab = hasAdminTab;
+  const isAdmin      = hasAdminTab;
 
   if (isProjectRole) {
     return (
@@ -856,7 +865,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
         </div>
 
         {/* Personal vs Team Toggle */}
-        {user.role === 'Sales & Marketing' && (
+        {isSalesPerson && (
           <button
             onClick={() => setIsPersonalView(!isPersonalView)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border)] rounded-lg text-[11.5px] font-semibold bg-[var(--card-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-secondary)] shadow-[var(--shadow-card)] transition-colors cursor-pointer"
@@ -877,7 +886,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
       </div>
 
       {/* Sub tabs: Insights vs Security */}
-      {(user.role === 'Super Admin' || user.role === 'Admin' || user.role === 'Sales & Marketing') && (
+      {hasSalesView && (
         <div className="flex border-b border-[var(--border)] shrink-0">
           <button
             onClick={() => setActiveSubTab('insights')}
@@ -908,7 +917,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
           <ShimmerCardGrid cards={8} />
           <ShimmerTable rows={6} cols={4} />
         </div>
-      ) : activeSubTab === 'insights' && (user.role === 'Super Admin' || user.role === 'Admin' || user.role === 'Sales & Marketing') ? (
+      ) : activeSubTab === 'insights' && hasSalesView ? (
         /* INSIGHTS SUB TAB */
         <div className="flex flex-col gap-5">
           {/* KPI CARDS GRID */}
@@ -1206,7 +1215,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
                 </div>
               </div>
 
-              {(user.role === 'Sales & Marketing' || user.role === 'Super Admin') && (
+              {can(user, 'prospects.create') && (
                 <div className="pt-3 border-t border-[var(--border-subtle)] mt-3">
                   <button
                     onClick={() => {
@@ -1222,7 +1231,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
             </div>
 
             {/* Actionable leads (Sales) or Recent Briefs (Admin) */}
-            {user.role === 'Sales & Marketing' ? (
+            {isSalesPerson ? (
               <div className="bg-[var(--card-bg)] border border-[var(--border)] rounded-xl p-4 shadow-[var(--shadow-card)] flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 mb-3">
@@ -1494,7 +1503,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ user }) => {
           </div>
 
           {/* Audit Logs (Super Admin + Admin) */}
-          {(user.role === 'Super Admin' || user.role === 'Admin') && allLogs.length > 0 && (
+          {can(user, 'audit.view') && allLogs.length > 0 && (
             <div className="bg-[var(--card-bg)] border border-[var(--border)] rounded-xl shadow-[var(--shadow-card)] p-4 md:col-span-2 lg:col-span-3">
               <div className="flex items-center gap-1.5 border-b border-[var(--border-subtle)] pb-2 mb-3">
                 <Database size={15} className="text-[#b89047]" />

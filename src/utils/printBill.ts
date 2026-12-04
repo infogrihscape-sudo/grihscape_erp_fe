@@ -1,5 +1,20 @@
 import type { InflowChallan, OutflowExpense } from '../services/accounts.api';
 
+/** Escapes text for HTML. Every value from the server is user-typed and must never be read as markup. */
+export function escapeHtml(v: string): string {
+  return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/** Copy of a record with every string (at any depth) HTML-escaped; numbers, booleans and null are kept. */
+export function escapeDeep<T>(v: T): T {
+  if (typeof v === 'string') return escapeHtml(v) as T;
+  if (Array.isArray(v)) return v.map(escapeDeep) as T;
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, escapeDeep(x)])) as T;
+  }
+  return v;
+}
+
 function fmtCurrency(val: string | number) {
   return `&#8377;${Number(val).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
 }
@@ -11,6 +26,7 @@ function fmtDate(d: string) {
 function openPrintWindow(html: string) {
   const w = window.open('', '_blank', 'width=960,height=720');
   if (!w) { alert('Please allow pop-ups to print bills.'); return; }
+  w.opener = null; // the print window can't reach back into the app
   w.document.open();
   w.document.write(html);
   w.document.close();
@@ -118,7 +134,8 @@ function footer(printedOn: string) {
   </div>`;
 }
 
-export function printInflowBill(challan: InflowChallan) {
+export function printInflowBill(raw: InflowChallan) {
+  const challan = escapeDeep(raw);
   const base = Number(challan.amount);
   const tax  = challan.isTaxApplicable && challan.taxAmount ? Number(challan.taxAmount) : 0;
   const final = Number(challan.finalAmount);
@@ -197,7 +214,8 @@ export function printInflowBill(challan: InflowChallan) {
   openPrintWindow(html);
 }
 
-export function printOutflowBill(expense: OutflowExpense) {
+export function printOutflowBill(raw: OutflowExpense) {
+  const expense = escapeDeep(raw);
   const printedOn = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   const approvalBlock = expense.status === 'APPROVED' && expense.approvedBy

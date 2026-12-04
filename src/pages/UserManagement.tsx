@@ -5,17 +5,21 @@ import type { User } from '../context/AuthContext.js';
 import { useRouter } from '../context/RouterContext.js';
 import { SearchableSelect } from '../components/SearchableSelect.js';
 import { useToast } from '../context/ToastContext.js';
-import { canWrite } from '../config/permissions.js';
+import { can, canAny, isSuperAdminUser } from '../config/permissions.js';
+import { RolesManager } from '../components/access/RolesManager.js';
+import { UserAccessPanel, AccessCustomiser } from '../components/access/UserAccessPanel.js';
+import { buildOverrides, endOfDayIso, toPermSet, type CatalogModule, type PermSet } from '../components/access/permissionUtils.js';
 import { btnPrimary } from '../components/ui/styles.js';
 import {
   UserPlus, Ban, Unlock, RefreshCw,
   Search, ShieldCheck, Mail, Phone, Calendar,
-  Settings, Plus, Edit2, ChevronLeft, ChevronRight, X, MapPin,
-  FileText, Trash2
+  Edit2, ChevronLeft, ChevronRight, X, MapPin,
+  FileText, Trash2, KeyRound
 } from 'lucide-react';
 import { ShimmerTable } from '../components/Shimmer.js';
+import { csvCell } from '../utils/csv';
 
-interface DbRole { id: string; name: string; description: string | null; createdAt: string; updatedAt?: string; }
+interface DbRole { id: string; name: string; description: string | null; createdAt: string; updatedAt?: string; isSystem?: boolean; isLocked?: boolean; }
 interface AuditLog {
   id: string; userId: string; action: string;
   ipAddress: string | null; userAgent: string | null; createdAt: string;
@@ -50,23 +54,16 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
   const [success, setSuccess] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [usersPage, setUsersPage] = useState(1);
-  const [rolesPage, setRolesPage] = useState(1);
   const [logsPage, setLogsPage] = useState(1);
   const [filterUserRole, setFilterUserRole] = useState('ALL');
   const [filterUserStatus, setFilterUserStatus] = useState('ALL');
   const [filterLogAction, setFilterLogAction] = useState('ALL');
   const [showUserModal, setShowUserModal] = useState(false);
-  const [showRoleModal, setShowRoleModal] = useState(false);
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserPhone, setNewUserPhone] = useState('');
   const [newUserRoleId, setNewUserRoleId] = useState('');
   const [formErrors, setFormErrors] = useState<{ name?: string; email?: string; phone?: string; roleId?: string; }>({});
-  const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
-  const [newRoleName, setNewRoleName] = useState('');
-  const [newRoleDesc, setNewRoleDesc] = useState('');
-  const [editingRoleCreatedAt, setEditingRoleCreatedAt] = useState<string | null>(null);
-  const [editingRoleUpdatedAt, setEditingRoleUpdatedAt] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [mapData, setMapData] = useState<{ lat: number; lng: number; name: string } | null>(null);
   // Edit user modal state
@@ -79,23 +76,43 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
   const [editFormErrors, setEditFormErrors] = useState<{ name?: string; email?: string; phone?: string; roleId?: string }>({});
   // Delete confirm state
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
+  // Per-user access: panel for existing users + optional customisation while creating
+  const [accessTarget, setAccessTarget] = useState<User | null>(null);
+  const [customiseAccess, setCustomiseAccess] = useState(false);
+  const [accessCatalog, setAccessCatalog] = useState<CatalogModule[]>([]);
+  const [createRolePerms, setCreateRolePerms] = useState<PermSet>({});
+  const [createDesired, setCreateDesired] = useState<PermSet>({});
+  const [createReason, setCreateReason] = useState('');
+  const [createExpires, setCreateExpires] = useState('');
   const { path, navigate } = useRouter();
-  const activeSubTab = path === '/roles' ? 'roles' : path === '/logs' ? 'logs' : 'users';
+  // Each sub-tab needs its own permission; fall back to the first one the user can open
+  const canViewUsers = can(currentUser, 'users.view');
+  const canViewRoles = canAny(currentUser, ['roles.view', 'roles.manage']);
+  const canViewLogs  = can(currentUser, 'audit.view');
+  const requestedTab = path === '/roles' ? 'roles' : path === '/logs' ? 'logs' : 'users';
+  const tabAllowed = { users: canViewUsers, roles: canViewRoles, logs: canViewLogs };
+  const activeSubTab: 'users' | 'roles' | 'logs' = tabAllowed[requestedTab]
+    ? requestedTab
+    : (['users', 'roles', 'logs'] as const).find(t => tabAllowed[t]) ?? 'users';
 
-  const userCanWrite = canWrite(currentUser.role);
+  const canCreateUser = can(currentUser, 'users.create');
+  const canEditUser   = can(currentUser, 'users.edit');
+  const canBlockUser  = can(currentUser, 'users.block');
+  const canDeleteUser = can(currentUser, 'users.delete');
+  const canManageAccess = can(currentUser, 'users.manage_access');
+  const isSuper = isSuperAdminUser(currentUser);
 
+  // Only a Super Admin can give someone the Super Admin role
   const availableRoles = useMemo(() =>
-    currentUser.role === 'Admin'
-      ? roles.filter(r => r.name !== 'Super Admin')
-      : roles,
-  [roles, currentUser.role]);
+    isSuper ? roles : roles.filter(r => !(r as any).isLocked && r.name !== 'Super Admin'),
+  [roles, isSuper]);
 
   const fetchData = async (forceLoadRoles = false) => {
     setLoading(true); setError(null);
     const shouldFetchRoles = roles.length === 0 || forceLoadRoles;
-    const shouldFetchLogs  = ['Super Admin', 'Admin'].includes(currentUser.role);
+    const shouldFetchLogs  = canViewLogs;
     try {
-      const calls: Promise<any>[] = [userApi.getUsers()];
+      const calls: Promise<any>[] = [canViewUsers ? userApi.getUsers() : Promise.resolve({ data: { users: [] } })];
       if (shouldFetchRoles) calls.push(userApi.getRoles());
       if (shouldFetchLogs)  calls.push(userApi.getLogs());
 
@@ -124,13 +141,13 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
         { key: 'createdAt', label: 'Created At' }
       ];
       const csvRows = [];
-      csvRows.push(userHeaders.map(h => `"${h.label.replace(/"/g, '""')}"`).join(','));
+      csvRows.push(userHeaders.map(h => csvCell(h.label)).join(','));
       for (const u of filteredUsers) {
         const values = [
-          `"${u.name.replace(/"/g, '""')}"`,
-          `"${u.phone.replace(/"/g, '""')}"`,
-          `"${u.email.replace(/"/g, '""')}"`,
-          `"${(u.role || '').replace(/"/g, '""')}"`,
+          csvCell(u.name),
+          csvCell(u.phone),
+          csvCell(u.email),
+          csvCell((u.role || '')),
           `"${u.isBlocked ? 'Blocked' : 'Active'}"`,
           `"${u.isOnline ? 'Online' : 'Offline'}"`,
           `"${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Never'}"`,
@@ -150,16 +167,16 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
         { key: 'userAgent', label: 'User Agent' }
       ];
       const csvRows = [];
-      csvRows.push(logHeaders.map(h => `"${h.label.replace(/"/g, '""')}"`).join(','));
+      csvRows.push(logHeaders.map(h => csvCell(h.label)).join(','));
       for (const l of filteredLogs) {
         const values = [
           `"${new Date(l.createdAt).toLocaleString()}"`,
-          `"${(l.user?.name || '').replace(/"/g, '""')}"`,
-          `"${(l.user?.email || '').replace(/"/g, '""')}"`,
-          `"${(l.user?.role || '').replace(/"/g, '""')}"`,
-          `"${l.action.replace(/"/g, '""')}"`,
-          `"${(l.ipAddress || '').replace(/"/g, '""')}"`,
-          `"${(l.userAgent || '').replace(/"/g, '""')}"`
+          csvCell((l.user?.name || '')),
+          csvCell((l.user?.email || '')),
+          csvCell((l.user?.role || '')),
+          csvCell(l.action),
+          csvCell((l.ipAddress || '')),
+          csvCell((l.userAgent || ''))
         ];
         csvRows.push(values.join(','));
       }
@@ -181,7 +198,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
     showToast('Report exported successfully.', 'success');
   };
 
-  useEffect(() => { fetchData(); }, [currentUser.role]);
+  useEffect(() => { fetchData(); }, [currentUser.role, canViewUsers, canViewLogs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setSearchTerm('');
@@ -191,7 +208,30 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
     setShowUserModal(false);
     setNewUserName(''); setNewUserEmail(''); setNewUserPhone(''); setNewUserRoleId('');
     setFormErrors({});
+    setCustomiseAccess(false); setCreateRolePerms({}); setCreateDesired({}); setCreateReason(''); setCreateExpires('');
   };
+
+  /** Loads the chosen role's permissions (and the catalog) for "Customise access" in the create form. */
+  const loadCreateRole = async (roleId: string) => {
+    if (!roleId || !canManageAccess) return;
+    try {
+      const [roleRes, catRes] = await Promise.all([
+        userApi.getRole(roleId),
+        accessCatalog.length ? Promise.resolve({ data: { modules: accessCatalog } }) : userApi.getPermissionCatalog(),
+      ]);
+      const perms = toPermSet(roleRes.data.role.permissions ?? []);
+      setAccessCatalog(catRes.data.modules ?? []);
+      setCreateRolePerms(perms);
+      setCreateDesired({ ...perms });
+    } catch (err: any) {
+      showToast(err.response?.data?.message ?? 'Could not load the role\'s permissions.', 'error');
+      setCustomiseAccess(false);
+    }
+  };
+
+  const createOverrides = customiseAccess
+    ? buildOverrides(createRolePerms, createDesired, [], createReason.trim(), endOfDayIso(createExpires))
+    : [];
 
   const validateForm = () => {
     const errors: typeof formErrors = {};
@@ -203,6 +243,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
     if (!p) errors.phone = 'Phone number is required.';
     else if (!/^[6-9]\d{9}$/.test(p)) errors.phone = 'Enter a valid 10-digit mobile number starting with 6, 7, 8 or 9.';
     if (!newUserRoleId) errors.roleId = 'Please select an access role.';
+    if (createOverrides.length && createReason.trim().length < 3) errors.roleId = 'Give a reason (3+ characters) for the access exceptions below.';
     setFormErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -224,7 +265,15 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
         phone: newUserPhone.trim(),
         roleId: newUserRoleId,
       });
-      const sMsg = res.data.message || 'User created successfully!';
+      let sMsg = res.data.message || 'User created successfully!';
+      if (createOverrides.length && res.data.user?.id) {
+        try {
+          await userApi.setUserOverrides(res.data.user.id, createOverrides);
+          sMsg += ` ${createOverrides.length} access exception(s) saved.`;
+        } catch (err: any) {
+          showToast(`User created, but access exceptions were not saved: ${err.response?.data?.message ?? 'error'}. Use "Access" on the user to retry.`, 'error');
+        }
+      }
       setSuccess(sMsg);
       showToast(sMsg, 'success');
       closeUserModal(); fetchData();
@@ -233,40 +282,6 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
       setError(errMsg);
       showToast(errMsg, 'error');
     } finally { setSubmitting(false); }
-  };
-
-  const handleRoleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newRoleName.trim()) return;
-    setSubmitting(true); setError(null); setSuccess(null);
-    try {
-      if (editingRoleId) {
-        const res = await userApi.updateRole(editingRoleId, { name: newRoleName, description: newRoleDesc });
-        const sMsg = res.data.message || 'Role updated successfully.';
-        setSuccess(sMsg);
-        showToast(sMsg, 'success');
-      } else {
-        const res = await userApi.createRole({ name: newRoleName, description: newRoleDesc });
-        const sMsg = res.data.message || 'Role created successfully.';
-        setSuccess(sMsg);
-        showToast(sMsg, 'success');
-      }
-      setShowRoleModal(false); setEditingRoleId(null); setNewRoleName(''); setNewRoleDesc(''); setEditingRoleCreatedAt(null); setEditingRoleUpdatedAt(null);
-      fetchData(true);
-    } catch (err: any) {
-      const errMsg = err.response?.data?.message || 'Failed to save role.';
-      setError(errMsg);
-      showToast(errMsg, 'error');
-    } finally { setSubmitting(false); }
-  };
-
-  const handleOpenEditRole = (role: DbRole) => {
-    setEditingRoleId(role.id);
-    setNewRoleName(role.name);
-    setNewRoleDesc(role.description || '');
-    setEditingRoleCreatedAt(role.createdAt);
-    setEditingRoleUpdatedAt(role.updatedAt || null);
-    setShowRoleModal(true);
   };
 
   const handleToggleBlock = async (user: User) => {
@@ -428,36 +443,6 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
 
   const usersCurrentPage = usersPage;
 
-  // 2. Roles
-  const filteredRoles = useMemo(() => {
-    return roles.filter(r =>
-      r.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (r.description && r.description.toLowerCase().includes(searchTerm.toLowerCase()))
-    );
-  }, [roles, searchTerm]);
-
-  useEffect(() => {
-    setRolesPage(1);
-  }, [searchTerm]);
-
-  const roleIndexStart = (rolesPage - 1) * ITEMS_PER_PAGE;
-  const paginatedRoles = useMemo(() => {
-    return filteredRoles.slice(roleIndexStart, roleIndexStart + ITEMS_PER_PAGE);
-  }, [filteredRoles, roleIndexStart]);
-
-  const totalRolesPages = useMemo(() => {
-    return Math.ceil(filteredRoles.length / ITEMS_PER_PAGE) || 1;
-  }, [filteredRoles]);
-
-  const handleNextRoles = () => {
-    if (rolesPage < totalRolesPages) setRolesPage(p => p + 1);
-  };
-  const handlePrevRoles = () => {
-    if (rolesPage > 1) setRolesPage(p => p - 1);
-  };
-
-  const rolesCurrentPage = rolesPage;
-
   // 3. Logs
   const filteredLogs = useMemo(() => {
     return logs.filter(l => {
@@ -548,24 +533,18 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
         <button onClick={() => fetchData(true)} className={btnSecondary} title="Refresh">
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
         </button>
-        {userCanWrite && (
-          activeSubTab === 'roles' ? (
-            <button onClick={() => { setEditingRoleId(null); setNewRoleName(''); setNewRoleDesc(''); setEditingRoleCreatedAt(null); setEditingRoleUpdatedAt(null); setShowRoleModal(true); }} className={btnPrimary}>
-              <Plus size={14} /><span>Add Role</span>
-            </button>
-          ) : (
-            <button onClick={() => setShowUserModal(true)} className={btnPrimary}>
-              <UserPlus size={14} /><span>Add User</span>
-            </button>
-          )
+        {canCreateUser && activeSubTab === 'users' && (
+          <button onClick={() => setShowUserModal(true)} className={btnPrimary}>
+            <UserPlus size={14} /><span>Add User</span>
+          </button>
         )}
       </div>
 
       {/* Tabs */}
       <div className="flex gap-1 border-b border-[rgba(184,144,71,0.22)] mb-4 overflow-x-auto scrollbar-none">
-        {tabBtn('users', `Users (${users.length})`)}
-        {tabBtn('roles', `Roles (${roles.length})`)}
-        {['Super Admin', 'Admin'].includes(currentUser.role) && tabBtn('logs', 'Audit Trail')}
+        {canViewUsers && tabBtn('users', `Users (${users.length})`)}
+        {canViewRoles && tabBtn('roles', `Roles (${roles.length})`)}
+        {canViewLogs && tabBtn('logs', 'Audit Trail')}
       </div>
 
       {/* Alerts */}
@@ -678,18 +657,27 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
                       <td className="whitespace-nowrap">
                         {u.id === currentUser.id
                           ? <span className="text-[11px] italic text-stone-400 font-medium">You</span>
-                          : (currentUser.role === 'Admin' && u.role === 'Super Admin')
+                          : (!isSuper && u.role === 'Super Admin')
                             ? <span className="text-[11px] italic text-stone-400 font-medium">Protected</span>
                             : <div className="inline-flex items-center gap-1">
-                                <button onClick={() => handleOpenEditUser(u)} className={btnEdit} title="Edit user">
-                                  <Edit2 size={10} />Edit
+                                {canEditUser && (
+                                  <button onClick={() => handleOpenEditUser(u)} className={btnEdit} title="Edit user">
+                                    <Edit2 size={10} />Edit
+                                  </button>
+                                )}
+                                <button onClick={() => setAccessTarget(u)} className={btnEdit} title={canManageAccess ? 'View or customise this person\'s access' : 'View this person\'s access'}>
+                                  <KeyRound size={10} />Access
                                 </button>
-                                <button onClick={() => handleToggleBlock(u)} className={u.isBlocked ? btnSuccess : btnWarn} title={u.isBlocked ? 'Unblock user' : 'Block user'}>
-                                  {u.isBlocked ? <><Unlock size={10} />Unblock</> : <><Ban size={10} />Block</>}
-                                </button>
-                                <button onClick={() => setShowDeleteConfirm(u.id)} className={btnDanger} title="Delete user">
-                                  <Trash2 size={10} />Delete
-                                </button>
+                                {canBlockUser && (
+                                  <button onClick={() => handleToggleBlock(u)} className={u.isBlocked ? btnSuccess : btnWarn} title={u.isBlocked ? 'Unblock user' : 'Block user'}>
+                                    {u.isBlocked ? <><Unlock size={10} />Unblock</> : <><Ban size={10} />Block</>}
+                                  </button>
+                                )}
+                                {canDeleteUser && (
+                                  <button onClick={() => setShowDeleteConfirm(u.id)} className={btnDanger} title="Delete user">
+                                    <Trash2 size={10} />Delete
+                                  </button>
+                                )}
                               </div>}
                       </td>
                     </tr>
@@ -704,67 +692,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
           </div>
         </div>
       ) : activeSubTab === 'roles' ? (
-        <div className="flex flex-col flex-grow min-h-0">
-          {/* Search */}
-          <div className="flex flex-wrap items-center gap-3 mb-4 bg-stone-50/30 p-2.5 rounded-xl border border-[rgba(184,144,71,0.15)]">
-            <div className={`${card} flex items-center gap-2.5 px-3.5 py-1.5 compact-search-container flex-grow`}>
-              <Search size={14} className="text-stone-400 shrink-0" />
-              <input
-                type="text" placeholder="Search by role code or description…"
-                value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
-                className="flex-1 bg-transparent border-0 outline-none text-[12px] text-stone-800 placeholder:text-stone-400"
-              />
-            </div>
-          </div>
-          <div className={`${card} flex-grow flex flex-col min-h-0 overflow-hidden animate-fade-in`}>
-            <div className="table-container in-card flex-1 overflow-auto">
-              <table className="erp-table min-w-[480px]">
-                <colgroup>
-                  <col style={{ width: '44px' }} />
-                  <col style={{ width: '170px' }} />
-                  <col />
-                  <col style={{ width: '100px' }} />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th className="sticky top-0 z-10">#</th>
-                    <th className="sticky top-0 z-10">Role Code</th>
-                    <th className="sticky top-0 z-10">Description</th>
-                    <th className="sticky top-0 z-10">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paginatedRoles.map((role, index) => (
-                    <tr key={role.id} className="row-enter" style={{ '--row-index': index } as React.CSSProperties}>
-                      <td className="text-stone-400">
-                        {roleIndexStart + index + 1}
-                      </td>
-                      <td className="whitespace-nowrap">
-                        <span className={`text-[12px] font-bold ${roleBadgeClass(role.name)}`}>{role.name}</span>
-                      </td>
-                      <td>
-                        {role.description || <span className="italic text-stone-400">No description configured.</span>}
-                      </td>
-                      <td className="whitespace-nowrap">
-                        {['Super Admin', 'Admin'].includes(role.name)
-                          ? <span className="inline-flex items-center gap-1 text-[11px] text-stone-400 font-medium"><Settings size={10} />System</span>
-                          : !userCanWrite
-                            ? <span className="text-[11px] italic text-stone-400 font-medium">View Only</span>
-                            : <button onClick={() => handleOpenEditRole(role)} className={btnSecondary} style={{padding:'5px 10px', fontSize:'11px'}}>
-                                <Edit2 size={10} />Edit
-                              </button>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {roles.length > 0 && (
-              <PaginationRow currentPage={rolesCurrentPage} totalPages={totalRolesPages} onNext={handleNextRoles} onPrev={handlePrevRoles}
-                start={roleIndexStart + 1} end={Math.min(roleIndexStart + ITEMS_PER_PAGE, roles.length)} count={roles.length} />
-            )}
-          </div>
-        </div>
+        <RolesManager currentUser={currentUser} onRolesChanged={() => fetchData(true)} />
       ) : (
         /* Audit Logs */
         <div className="flex flex-col flex-grow min-h-0">
@@ -962,7 +890,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
       {/* ── Add User Modal ── */}
       {showUserModal && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-sm" onClick={closeUserModal}>
-          <div className="animate-scale-in w-full max-w-[440px] bg-white rounded-2xl shadow-xl border border-[rgba(184,144,71,0.3)] p-6 max-h-[calc(100vh-40px)] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <div className={`animate-scale-in w-full ${customiseAccess ? 'max-w-4xl' : 'max-w-[440px]'} bg-white rounded-2xl shadow-xl border border-[rgba(184,144,71,0.3)] p-6 max-h-[calc(100vh-40px)] overflow-y-auto`} onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-5">
               <h3 className="flex items-center gap-2 text-[16px] font-bold text-[var(--text-primary)]">
                 <UserPlus size={18} className="text-[#b89047]" />Create Member
@@ -1011,11 +939,27 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
                   onChange={(val) => {
                     setNewUserRoleId(val);
                     if (val) setFormErrors(p => ({ ...p, roleId: undefined }));
+                    if (customiseAccess) loadCreateRole(val);
                   }}
                   error={formErrors.roleId}
                 />
                 {formErrors.roleId && <span className="text-[11px] font-semibold text-red-500">{formErrors.roleId}</span>}
               </div>
+              {/* Optional: per-person access on top of the role (Read only / Read & Write per area) */}
+              {canManageAccess && (
+                <div className="flex flex-col gap-2">
+                  <label className="inline-flex items-center gap-2 text-[12px] font-semibold text-stone-600 cursor-pointer">
+                    <input type="checkbox" className="accent-[#b89047]" checked={customiseAccess} disabled={!newUserRoleId}
+                      onChange={e => { setCustomiseAccess(e.target.checked); if (e.target.checked) loadCreateRole(newUserRoleId); }} />
+                    Customise access for this person {!newUserRoleId && <span className="text-[11px] font-normal text-stone-400">(pick a role first)</span>}
+                  </label>
+                  {customiseAccess && accessCatalog.length > 0 && (
+                    <AccessCustomiser currentUser={currentUser} catalog={accessCatalog} role={createRolePerms} value={createDesired} onChange={setCreateDesired}
+                      reason={createReason} onReason={setCreateReason} expiresAt={createExpires} onExpiresAt={setCreateExpires}
+                      showReason={createOverrides.length > 0} />
+                  )}
+                </div>
+              )}
               <div className="flex gap-2 pt-1">
                 <button type="button" onClick={closeUserModal} className={`${btnSecondary} flex-1 justify-center`}>Cancel</button>
                 <button type="submit" disabled={submitting} className={`${btnPrimary} flex-1 justify-center`}>
@@ -1029,66 +973,9 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
         document.body
       )}
 
-      {/* ── Role Modal ── */}
-      {showRoleModal && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-sm" onClick={() => setShowRoleModal(false)}>
-          <div className="animate-scale-in w-full max-w-[420px] bg-white rounded-2xl shadow-xl border border-[rgba(184,144,71,0.3)] p-6 max-h-[calc(100vh-40px)] overflow-y-auto" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-5">
-              <h3 className="text-[16px] font-bold text-[var(--text-primary)]">{editingRoleId ? 'Edit Role' : 'Create Role'}</h3>
-              <button onClick={() => setShowRoleModal(false)} className="p-1.5 rounded-lg hover:bg-stone-100 text-stone-400 hover:text-stone-700 transition-colors cursor-pointer border-0 bg-transparent">
-                <X size={16} />
-              </button>
-            </div>
-            <form onSubmit={handleRoleSubmit} className="flex flex-col gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label className={labelBase}>Role Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. PROJECT_LEAD"
-                  value={newRoleName}
-                  onChange={e => setNewRoleName(e.target.value)}
-                  className={`${inputBase} ${editingRoleId ? 'bg-stone-50 border-stone-200 text-stone-400 cursor-not-allowed font-medium' : ''}`}
-                  required
-                  disabled={!!editingRoleId}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className={labelBase}>Description</label>
-                <textarea placeholder="Brief description of this role…" value={newRoleDesc}
-                  onChange={e => setNewRoleDesc(e.target.value)} rows={3}
-                  className={`${inputBase} resize-none`} />
-              </div>
-              {editingRoleId && (
-                <div className="bg-stone-50 border border-stone-100 rounded-xl p-3 flex flex-col gap-2">
-                  {editingRoleCreatedAt && (
-                    <div className="flex justify-between items-center text-[11px]">
-                      <span className="text-stone-400 font-semibold uppercase tracking-wider">Created At</span>
-                      <span className="text-stone-700 dark:text-stone-300 font-medium">
-                        {new Date(editingRoleCreatedAt).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })} · {new Date(editingRoleCreatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: true })}
-                      </span>
-                    </div>
-                  )}
-                  {editingRoleUpdatedAt && (
-                    <div className="flex justify-between items-center text-[11px]">
-                      <span className="text-stone-400 font-semibold uppercase tracking-wider">Updated At</span>
-                      <span className="text-stone-700 dark:text-stone-300 font-medium">
-                        {new Date(editingRoleUpdatedAt).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })} · {new Date(editingRoleUpdatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: true })}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-              <div className="flex gap-2 pt-1">
-                <button type="button" onClick={() => setShowRoleModal(false)} className={`${btnSecondary} flex-1 justify-center`}>Cancel</button>
-                <button type="submit" disabled={submitting || !newRoleName.trim()} className={`${btnPrimary} flex-1 justify-center`}>
-                  {submitting ? <RefreshCw size={13} className="animate-spin" /> : <Edit2 size={13} />}
-                  {submitting ? 'Saving…' : editingRoleId ? 'Update Role' : 'Create Role'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>,
-        document.body
+      {/* ── Per-user access ── */}
+      {accessTarget && (
+        <UserAccessPanel currentUser={currentUser} target={accessTarget} onClose={() => setAccessTarget(null)} onSaved={() => fetchData()} />
       )}
       {/* ── Map Modal ── */}
       {mapData && createPortal(

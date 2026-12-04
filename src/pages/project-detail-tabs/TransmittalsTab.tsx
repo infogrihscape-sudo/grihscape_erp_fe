@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { canOnProject } from '../../utils/projectAccess.js';
 import {
   Send, Download, FileText, FileImage, Eye, Check, Loader2, X,
   ChevronDown, ChevronRight, Paperclip, Mail, Archive, Clock,
@@ -365,9 +366,9 @@ export function TransmittalsTab({ project, currentUser }: { project: any; curren
   const [showSendModal, setShowSendModal] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
-  const isSuperAdmin = currentUser.role === 'Super Admin' || currentUser.role === 'Admin';
-  const isPM = project.assignment?.projectManager?.id === currentUser.id;
-  const canSend = isSuperAdmin || isPM;
+  const canZip      = canOnProject(currentUser, 'client_docs.zip', project, ['pm']);
+  const canSendDocs = canOnProject(currentUser, 'client_docs.send', project, ['pm']);
+  const canSend     = canZip || canSendDocs;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -574,6 +575,7 @@ export function TransmittalsTab({ project, currentUser }: { project: any; curren
               </div>
 
               {/* Actions */}
+              {canZip && (
               <button
                 onClick={handleDownloadZip}
                 disabled={selected.size === 0 || downloading}
@@ -584,7 +586,9 @@ export function TransmittalsTab({ project, currentUser }: { project: any; curren
                   : <Archive size={13} />}
                 Download ZIP
               </button>
+              )}
 
+              {canSendDocs && (
               <button
                 onClick={() => {
                   if (selected.size === 0) { showToast('Select at least one file.', 'error'); return; }
@@ -595,6 +599,7 @@ export function TransmittalsTab({ project, currentUser }: { project: any; curren
               >
                 <Mail size={13} /> Send to Client
               </button>
+              )}
             </div>
           </div>
         </div>
