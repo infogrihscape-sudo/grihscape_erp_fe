@@ -392,12 +392,14 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser }) =
         {locationLink}
       </div>
     );
+    // Offline: "Logged out" if they clicked Logout after their last activity, otherwise "Last active"
     const logoutTime = u.lastLogoutAt ? new Date(u.lastLogoutAt) : null;
-    const loginTime = new Date(u.lastLoginAt);
-    const ref = logoutTime && logoutTime > loginTime ? logoutTime : loginTime;
+    const seenTime = new Date(u.lastSeenAt ?? u.lastLoginAt);
+    const loggedOut = !!logoutTime && logoutTime >= seenTime;
+    const ref = loggedOut ? logoutTime! : seenTime;
     return (
       <div className="flex flex-col items-center justify-center gap-1">
-        <span className="text-[11px] text-stone-500 dark:text-stone-400 text-center">Logged out {ref.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })} · {ref.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}</span>
+        <span className="text-[11px] text-stone-500 dark:text-stone-400 text-center">{loggedOut ? 'Logged out' : 'Last active'} {ref.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })} · {ref.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}</span>
         {locationLink}
       </div>
     );
